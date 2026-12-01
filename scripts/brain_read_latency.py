@@ -322,8 +322,9 @@ def main():
     parser.add_argument("--samples", type=int, default=5)
     parser.add_argument("--repeats", type=int, default=3)
     args = parser.parse_args()
-    if os.environ.get("GITHUB_ACTIONS") != "true" or platform.system() != "Linux":
-        parser.error("Measurements run only in Linux GitHub Actions")
+    if (os.environ.get("GITHUB_ACTIONS") != "true"
+            or platform.system() != "Darwin" or platform.machine() != "arm64"):
+        parser.error("Measurements run only in Apple silicon GitHub Actions")
     if not 1 <= args.samples <= 20 or not 1 <= args.repeats <= 5:
         parser.error("Use 1..20 samples and 1..5 repeats")
     if args.mode == "read" and (args.records != 1000 or args.samples != 5 or args.repeats != 3 or args.body_bytes != 0):
