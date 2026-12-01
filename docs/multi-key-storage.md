@@ -5,15 +5,18 @@ Canonical fields supply field names, types, descriptions, and classifications.
 Canonical field reuse does not share a record value between schemas.
 Equal slugs in different record types remain distinct records.
 
-Each record schema supports a primary key and named alternate keys:
+Each record schema supports a primary key and fields marked as alternate keys (`field_keys` in `lastdb-app.json`):
 
 - The primary key uses the record slug.
-- The `recent` key orders records by reverse update time and slug under `all`.
-- The `by_status` key uses the status and the same order.
-- The Task `by_design` key uses the design slug and the same order.
+- `updated_at` is a sorted field (`largest_first`). A read through it lists every record, newest first.
+- `status` is an alternate key ordered by `updated_at`, newest first. A read gives the status as the hash.
+- On Task, `design_slug` is an alternate key with the same order. A read gives the design slug as the hash.
+- Records that tie on the time come in the order of the primary key, which is the slug.
+- A record with no value for a marked field has no entry under it. `updated_at` is typed `DateTime`, so the order is the order of the instant.
 
-The node updates these keys with the source record.
-Readers retain the primary identity in each named-key result.
+LastDB computes the entries from the record in the transaction of the write. The app sends no key value.
+A read refused with `alternate key filling` is sent again.
+Readers retain the primary identity in each result.
 A mutation uses the primary identity.
 A cursor retains its scope and the last complete order key.
 A query page stays inside the native read budget of one request.

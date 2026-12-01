@@ -1,6 +1,6 @@
 {
   "app_id": "brain",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "source": "https://github.com/EdgeVector/brain.git",
   "metadata": {
     "display_name": "Brain",
@@ -85,20 +85,26 @@
           "data_domain": "general"
         }
       },
+      "field_keys": {
+        "knowledge_record_updated_at": {
+          "sorted": "largest_first"
+        },
+        "knowledge_record_status": {
+          "alternate_key": {
+            "order_by": [
+              {
+                "field": "knowledge_record_updated_at",
+                "order": "largest_first"
+              }
+            ]
+          }
+        }
+      },
       "record_keys": {
         "primary": {
           "kind": "hash"
         },
-        "alternates": {
-          "recent": {
-            "kind": "hash_range",
-            "range_type": "String"
-          },
-          "by_status": {
-            "kind": "hash_range",
-            "range_type": "String"
-          }
-        }
+        "alternates": {}
       },
       "field_versions": {
         "knowledge_record_slug": 1,
@@ -190,25 +196,36 @@
           "data_domain": "general"
         }
       },
+      "field_keys": {
+        "knowledge_record_updated_at": {
+          "sorted": "largest_first"
+        },
+        "knowledge_record_status": {
+          "alternate_key": {
+            "order_by": [
+              {
+                "field": "knowledge_record_updated_at",
+                "order": "largest_first"
+              }
+            ]
+          }
+        },
+        "parent_design_slug": {
+          "alternate_key": {
+            "order_by": [
+              {
+                "field": "knowledge_record_updated_at",
+                "order": "largest_first"
+              }
+            ]
+          }
+        }
+      },
       "record_keys": {
         "primary": {
           "kind": "hash"
         },
-        "alternates": {
-          "recent": {
-            "kind": "hash_range",
-            "range_type": "String"
-          },
-          "by_status": {
-            "kind": "hash_range",
-            "range_type": "String"
-          },
-          "by_design": {
-            "kind": "hash_range",
-            "range_type": "String",
-            "allow_absent": true
-          }
-        }
+        "alternates": {}
       },
       "field_versions": {
         "knowledge_record_slug": 1,
@@ -294,20 +311,26 @@
           "data_domain": "general"
         }
       },
+      "field_keys": {
+        "knowledge_record_updated_at": {
+          "sorted": "largest_first"
+        },
+        "knowledge_record_status": {
+          "alternate_key": {
+            "order_by": [
+              {
+                "field": "knowledge_record_updated_at",
+                "order": "largest_first"
+              }
+            ]
+          }
+        }
+      },
       "record_keys": {
         "primary": {
           "kind": "hash"
         },
-        "alternates": {
-          "recent": {
-            "kind": "hash_range",
-            "range_type": "String"
-          },
-          "by_status": {
-            "kind": "hash_range",
-            "range_type": "String"
-          }
-        }
+        "alternates": {}
       },
       "field_versions": {
         "knowledge_record_slug": 1,
@@ -392,20 +415,26 @@
           "data_domain": "general"
         }
       },
+      "field_keys": {
+        "knowledge_record_updated_at": {
+          "sorted": "largest_first"
+        },
+        "knowledge_record_status": {
+          "alternate_key": {
+            "order_by": [
+              {
+                "field": "knowledge_record_updated_at",
+                "order": "largest_first"
+              }
+            ]
+          }
+        }
+      },
       "record_keys": {
         "primary": {
           "kind": "hash"
         },
-        "alternates": {
-          "recent": {
-            "kind": "hash_range",
-            "range_type": "String"
-          },
-          "by_status": {
-            "kind": "hash_range",
-            "range_type": "String"
-          }
-        }
+        "alternates": {}
       },
       "field_versions": {
         "knowledge_record_slug": 1,
@@ -490,20 +519,26 @@
           "data_domain": "general"
         }
       },
+      "field_keys": {
+        "knowledge_record_updated_at": {
+          "sorted": "largest_first"
+        },
+        "knowledge_record_status": {
+          "alternate_key": {
+            "order_by": [
+              {
+                "field": "knowledge_record_updated_at",
+                "order": "largest_first"
+              }
+            ]
+          }
+        }
+      },
       "record_keys": {
         "primary": {
           "kind": "hash"
         },
-        "alternates": {
-          "recent": {
-            "kind": "hash_range",
-            "range_type": "String"
-          },
-          "by_status": {
-            "kind": "hash_range",
-            "range_type": "String"
-          }
-        }
+        "alternates": {}
       },
       "field_versions": {
         "knowledge_record_slug": 1,
@@ -588,20 +623,26 @@
           "data_domain": "general"
         }
       },
+      "field_keys": {
+        "knowledge_record_updated_at": {
+          "sorted": "largest_first"
+        },
+        "knowledge_record_status": {
+          "alternate_key": {
+            "order_by": [
+              {
+                "field": "knowledge_record_updated_at",
+                "order": "largest_first"
+              }
+            ]
+          }
+        }
+      },
       "record_keys": {
         "primary": {
           "kind": "hash"
         },
-        "alternates": {
-          "recent": {
-            "kind": "hash_range",
-            "range_type": "String"
-          },
-          "by_status": {
-            "kind": "hash_range",
-            "range_type": "String"
-          }
-        }
+        "alternates": {}
       },
       "field_versions": {
         "knowledge_record_slug": 1,
@@ -686,20 +727,26 @@
           "data_domain": "general"
         }
       },
+      "field_keys": {
+        "knowledge_record_updated_at": {
+          "sorted": "largest_first"
+        },
+        "knowledge_record_status": {
+          "alternate_key": {
+            "order_by": [
+              {
+                "field": "knowledge_record_updated_at",
+                "order": "largest_first"
+              }
+            ]
+          }
+        }
+      },
       "record_keys": {
         "primary": {
           "kind": "hash"
         },
-        "alternates": {
-          "recent": {
-            "kind": "hash_range",
-            "range_type": "String"
-          },
-          "by_status": {
-            "kind": "hash_range",
-            "range_type": "String"
-          }
-        }
+        "alternates": {}
       },
       "field_versions": {
         "knowledge_record_slug": 1,
@@ -784,20 +831,26 @@
           "data_domain": "general"
         }
       },
+      "field_keys": {
+        "knowledge_record_updated_at": {
+          "sorted": "largest_first"
+        },
+        "knowledge_record_status": {
+          "alternate_key": {
+            "order_by": [
+              {
+                "field": "knowledge_record_updated_at",
+                "order": "largest_first"
+              }
+            ]
+          }
+        }
+      },
       "record_keys": {
         "primary": {
           "kind": "hash"
         },
-        "alternates": {
-          "recent": {
-            "kind": "hash_range",
-            "range_type": "String"
-          },
-          "by_status": {
-            "kind": "hash_range",
-            "range_type": "String"
-          }
-        }
+        "alternates": {}
       },
       "field_versions": {
         "knowledge_record_slug": 1,
@@ -882,20 +935,26 @@
           "data_domain": "general"
         }
       },
+      "field_keys": {
+        "knowledge_record_updated_at": {
+          "sorted": "largest_first"
+        },
+        "knowledge_record_status": {
+          "alternate_key": {
+            "order_by": [
+              {
+                "field": "knowledge_record_updated_at",
+                "order": "largest_first"
+              }
+            ]
+          }
+        }
+      },
       "record_keys": {
         "primary": {
           "kind": "hash"
         },
-        "alternates": {
-          "recent": {
-            "kind": "hash_range",
-            "range_type": "String"
-          },
-          "by_status": {
-            "kind": "hash_range",
-            "range_type": "String"
-          }
-        }
+        "alternates": {}
       },
       "field_versions": {
         "knowledge_record_slug": 1,
@@ -1008,20 +1067,26 @@
           "data_domain": "general"
         }
       },
+      "field_keys": {
+        "knowledge_record_updated_at": {
+          "sorted": "largest_first"
+        },
+        "knowledge_record_status": {
+          "alternate_key": {
+            "order_by": [
+              {
+                "field": "knowledge_record_updated_at",
+                "order": "largest_first"
+              }
+            ]
+          }
+        }
+      },
       "record_keys": {
         "primary": {
           "kind": "hash"
         },
-        "alternates": {
-          "recent": {
-            "kind": "hash_range",
-            "range_type": "String"
-          },
-          "by_status": {
-            "kind": "hash_range",
-            "range_type": "String"
-          }
-        }
+        "alternates": {}
       },
       "field_versions": {
         "knowledge_record_slug": 1,

@@ -47,6 +47,11 @@
 // the node resolves short names to the brain/* namespace at boot.
 export const OWNER_APP_ID = "brain";
 
+export type OrderPart = string | { field: string; order: "largest_first" };
+export type FieldKey =
+  | { alternate_key: true | { order_by: OrderPart[] } }
+  | { sorted: "ascending" | "largest_first" };
+
 export type FieldType = "String" | "DateTime" | "Any" | { Array: "String" };
 
 export type SchemaDefinition = {
@@ -69,18 +74,12 @@ export type SchemaDefinition = {
   key: { hash_field?: string; range_field?: string };
   record_keys?: {
     primary: { kind: "hash" } | { kind: "hash_range"; range_type: FieldType };
-    alternates: Record<string, { kind: "hash_range"; range_type: "String"; allow_absent?: true }>;
+    alternates: Record<string, never>;
   };
   file_required?: boolean;
-  alternate_keys?: Record<string, {
-    hash_field?: string;
-    hash_literal?: string;
-    range_field?: string | null;
-    range_parts?: Array<{ field: string; format?: "text" | "reverse_time_millis" | { padded_text: { width: number } } }>;
-    range_separator?: string;
-    omit_empty_hash?: boolean;
-    missing?: "reject" | "omit";
-  }>;
+  // Fields marked as alternate keys. LastDB computes each record's entries
+  // from its fields in the write's transaction. The app sends no key value.
+  field_keys?: Record<string, FieldKey>;
   fields: string[];
   field_types: Record<string, FieldType>;
   field_descriptions: Record<string, string>;
