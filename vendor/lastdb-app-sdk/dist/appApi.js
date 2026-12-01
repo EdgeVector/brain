@@ -33,14 +33,15 @@ function keyBody(key) {
         body.range = key.range;
     return body;
 }
+/** Text bounds for the primary key and a named key; lists of typed values for a marked field. */
 function rangeBody(range) {
-    const body = { hash: range.hash };
-    if (typeof range.prefix === 'string')
-        body.prefix = range.prefix;
-    if (typeof range.start === 'string')
-        body.start = range.start;
-    if (typeof range.end === 'string')
-        body.end = range.end;
+    const body = {};
+    const parts = range;
+    for (const name of ['hash', 'prefix', 'start', 'end']) {
+        const value = parts[name];
+        if (typeof value === 'string' || (name !== 'hash' && Array.isArray(value)))
+            body[name] = value;
+    }
     return body;
 }
 function readItemBody(item) {
