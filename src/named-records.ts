@@ -1,12 +1,13 @@
-// Merge bounded prefixes from the finite set of record kinds. No unkeyed read.
+// Merge bounded reads of marked fields from the finite set of record kinds. No unkeyed read.
+// Every list is newest first (updated_at), then by slug, then by record type.
 import { BrainError, type NodeClient } from "./client.ts";
 import type { Config } from "./config.ts";
-import { keyPages, type KeyPageRequest } from "./multi-key.ts";
+import { keyPages, type KeyPageRequest, type ViaField } from "./multi-key.ts";
 import { RECORD_TYPES, isRecordType, type RecordType } from "./schemas.ts";
 
 type Scope = { type?: RecordType; status?: string; design?: string; updatedSinceMs?: number };
 export type NamedCard = { type: RecordType; slug: string; title: string; status: string; updated_at: string };
-type Anchor = { context: string; range: string; type: RecordType };
+type Anchor = { context: string; ms: number; slug: string; type: RecordType };
 
 function contextOf(scope: Scope): string {
   return JSON.stringify([scope.type ?? null, scope.status ?? null, scope.design ?? null, scope.updatedSinceMs ?? null]);
@@ -15,18 +16,23 @@ function contextOf(scope: Scope): string {
 function anchorOf(cursor: string | undefined, context: string): Anchor | null {
   if (!cursor || cursor === "__head__") return null;
   try {
-    if (!cursor.startsWith("mk1.") || cursor.length > 4096) throw new Error("invalid cursor");
+    if (!cursor.startsWith("mk2.") || cursor.length > 4096) throw new Error("invalid cursor");
     const value = JSON.parse(Buffer.from(cursor.slice(4), "base64url").toString("utf8")) as Anchor;
-    if (value.context !== context || !isRecordType(value.type) || !/^\d{20}#[a-z0-9][a-z0-9_-]*$/.test(value.range)) throw new Error("cursor scope differs");
+    if (value.context !== context || !isRecordType(value.type) || !Number.isSafeInteger(value.ms) || !/^[a-z0-9][a-z0-9_-]*$/.test(value.slug)) throw new Error("cursor scope differs");
+    isoTime(value.ms);
     return value;
   } catch {
     throw new BrainError({ code: "invalid_page", message: "The page cursor does not match this named-key list." });
   }
 }
 
-function reverseTime(millis: number): string {
-  if (!Number.isSafeInteger(millis)) throw new BrainError({ code: "invalid_time", message: "The list time needs integer UTC milliseconds." });
-  return ((1n << 63n) - 1n - BigInt(millis)).toString().padStart(20, "0");
+/** The text of a time as LastDB reads it: RFC 3339, whole milliseconds, UTC. */
+function isoTime(millis: number): string {
+  const date = new Date(millis);
+  if (!Number.isSafeInteger(millis) || Number.isNaN(date.getTime())) {
+    throw new BrainError({ code: "invalid_time", message: "The list time needs integer UTC milliseconds." });
+  }
+  return date.toISOString();
 }
 
 export async function namedRecordPage(
@@ -44,16 +50,35 @@ function streamRequests(
 ): KeyPageRequest[] {
   const anchor = anchorOf(cursor, contextOf(scope));
   const types = scope.type ? [scope.type] : [...RECORD_TYPES];
-  const end = scope.updatedSinceMs === undefined ? ":" : reverseTime(scope.updatedSinceMs) + "$";
-  const hash = scope.design ?? scope.status ?? "all";
-  const name = scope.design !== undefined ? "by_design" : scope.status !== undefined ? "by_status" : "recent";
+  // Newest first: `start` is the larger time and is included. `end` is the
+  // smaller time and is not, so one millisecond below keeps the oldest wanted.
+  const start = anchor ? [isoTime(anchor.ms)] : undefined;
+  const end = scope.updatedSinceMs === undefined ? undefined : [isoTime(scope.updatedSinceMs - 1)];
+  const hash = scope.design ?? scope.status;
+  const field: ViaField = scope.design !== undefined ? "design_slug" : scope.status !== undefined ? "status" : "updated_at";
   return types.map((type) => ({
     schema: cfg.schemaHashes[type]!,
-    name,
-    filter: { HashRangeRange: { hash, start: anchor?.range ?? "", end } },
+    field,
+    ...(hash !== undefined ? { hash } : {}),
+    ...(start ? { start } : {}),
+    ...(end ? { end } : {}),
     fields: ["slug", "title", "status", "updated_at"],
     limit: limit + 2,
   }));
+}
+
+function rowMillis(value: unknown): number {
+  const ms = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(ms)) {
+    throw new BrainError({ code: "named_record_identity", message: "A listed record has no valid updated_at time." });
+  }
+  return ms;
+}
+
+function after(row: { ms: number; slug: string; type: RecordType }, anchor: Anchor): boolean {
+  if (row.ms !== anchor.ms) return row.ms < anchor.ms;
+  if (row.slug !== anchor.slug) return row.slug > anchor.slug;
+  return row.type > anchor.type;
 }
 
 function assembleNamedPage(
@@ -68,19 +93,19 @@ function assembleNamedPage(
   const streams = pages.map((page, index) => {
     const type = types[index]!;
     const rows = page.results.map((row) => {
-      if (row.fields.slug !== row.key.hash) throw new BrainError({ code: "named_record_identity", message: "The named key differs from its primary record." });
-      return { range: row.matched_key.range, card: { type, slug: row.key.hash!, title: String(row.fields.title ?? ""),
+      if (row.fields.slug !== row.key.hash) throw new BrainError({ code: "named_record_identity", message: "The marked-field entry differs from its primary record." });
+      return { ms: rowMillis(row.fields.updated_at), slug: row.key.hash!, type, card: { type, slug: row.key.hash!, title: String(row.fields.title ?? ""),
         status: String(row.fields.status ?? ""), updated_at: String(row.fields.updated_at ?? "") } };
-    }).filter((row) => !anchor || row.range > anchor.range || (row.range === anchor.range && type > anchor.type));
+    }).filter((row) => !anchor || after(row, anchor));
     return { rows, more: page.has_more };
   });
   const ordered = streams.flatMap((stream) => stream.rows).sort((a, b) =>
-    a.range < b.range ? -1 : a.range > b.range ? 1 : a.card.type < b.card.type ? -1 : a.card.type > b.card.type ? 1 : 0);
+    a.ms !== b.ms ? b.ms - a.ms : a.slug !== b.slug ? (a.slug < b.slug ? -1 : 1) : a.type < b.type ? -1 : a.type > b.type ? 1 : 0);
   const selected = ordered.slice(0, limit);
   const has_more = ordered.length > selected.length || streams.some((stream) => stream.more);
   const last = selected.at(-1);
   if (has_more && !last) throw new BrainError({ code: "named_record_cursor_stalled", message: "The named-key list did not advance." });
-  const next_page = has_more && last ? "mk1." + Buffer.from(JSON.stringify({ context, range: last.range, type: last.card.type })).toString("base64url") : undefined;
+  const next_page = has_more && last ? "mk2." + Buffer.from(JSON.stringify({ context, ms: last.ms, slug: last.slug, type: last.type })).toString("base64url") : undefined;
   return { items: selected.map((row) => row.card), has_more, ...(next_page ? { next_page } : {}) };
 }
 

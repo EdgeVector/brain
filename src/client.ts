@@ -1,6 +1,6 @@
 import { canonicalProfilesForHashes } from "./canonical-vocabulary.ts";
 import { coordinateId, expectationMatches, toAppMutation, type RecordPreimage } from "./complete-record.ts";
-import { ownedSchemas } from "./multi-key.ts";
+import { ownedSchemas, viaName } from "./multi-key.ts";
 import { QUERY_PAGE_SIZE, queryPageSize } from "./query-page-size.ts";
 import { RECORD_BUDGET_BYTES, RECORD_CAP_BYTES, recordBudgetMessage, recordBytes } from "./record-cap.ts";
 export { QUERY_PAGE_SIZE };
@@ -506,18 +506,35 @@ export type BatchPointRead = {
   file?: boolean;
 };
 
-/** One range or alternate-key page inside a batched POST /v1/read. */
+/** One range page of the primary key inside a batched POST /v1/read. */
 export type BatchRangeRead = {
   kind: "range";
   schemaHash: string;
   fields: readonly string[];
-  via?: string;
   range: { hash: string; prefix?: string; start?: string; end?: string };
   limit?: number;
   cursor?: string;
 };
 
-export type BatchRead = BatchPointRead | BatchRangeRead;
+/**
+ * A range of a field marked as an alternate key. `hash` is the field's value
+ * (absent for a sorted field). `prefix`, `start` and `end` are typed values,
+ * one for each `order_by` part from the left. `start` is included, `end` is not.
+ */
+export type ViaRange = { hash?: string; prefix?: unknown[]; start?: unknown[]; end?: unknown[] };
+
+/** One page of a read through a marked field inside a batched POST /v1/read. */
+export type BatchViaRead = {
+  kind: "via";
+  schemaHash: string;
+  fields: readonly string[];
+  via: string;
+  range: ViaRange;
+  limit?: number;
+  cursor?: string;
+};
+
+export type BatchRead = BatchPointRead | BatchRangeRead | BatchViaRead;
 
 export type BatchPointHit = {
   kind: "point";
@@ -630,12 +647,11 @@ export type NodeClient = {
     keyHash: string;
     file?: boolean;
   }): Promise<QueryRow | null>;
-  // One page of an alternate-key range. Rows are complete records so the
-  // caller can recompute the alternate address before it projects fields.
+  // One page of a range through a marked field. Rows are complete records.
   readVia?(opts: {
     schemaHash: string;
     via: string;
-    range: { hash: string; prefix?: string; start?: string; end?: string };
+    range: ViaRange;
     limit?: number;
     cursor?: string;
     keysOnly?: boolean;
@@ -730,11 +746,18 @@ export function newNodeClient(opts: {
     const out: ReadResult[] = [];
     for (let start = 0; start < reads.length; start += APP_READ_BATCH) {
       const chunk = reads.slice(start, start + APP_READ_BATCH);
-      let results: ReadResult[];
-      try {
-        results = await sdk.read(chunk);
-      } catch (err) {
-        throw mapSdkDataError(err, url, "POST", "/v1/read", socketPath);
+      let results: ReadResult[] = [];
+      // A read through a field whose key LastDB is still filling waits on the
+      // node, then is refused with a retryable answer. Send it again.
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          results = await sdk.read(chunk);
+        } catch (err) {
+          if (attempt < ALTERNATE_KEY_FILLING_ATTEMPTS && isKeyFilling(err)) continue;
+          throw mapSdkDataError(err, url, "POST", "/v1/read", socketPath);
+        }
+        if (attempt < ALTERNATE_KEY_FILLING_ATTEMPTS && results.some((result) => isKeyFilling(appReadError(result)))) continue;
+        break;
       }
       if (results.length !== chunk.length) {
         throw new BrainError({
@@ -781,7 +804,6 @@ export function newNodeClient(opts: {
       found.set(coordinateId(wire, op.keyHash, range), {
         key: { hash: row.key.hash, range: row.key.range },
         fields: row.fields,
-        alternates: {},
         revision: row.revision,
       });
     }
@@ -803,7 +825,7 @@ export function newNodeClient(opts: {
             `${op.expected ? ` ${op.expected.field}` : ""}).`,
         });
       }
-      const mutation = toAppMutation(op, wire, schema, current);
+      const mutation = toAppMutation(op, wire, current);
       if (!mutation) continue;
       if (mutation.op !== "delete") {
         assertWriteFitsRecordBudget({ ...op, fields: mutation.record as Record<string, unknown> });
@@ -898,13 +920,13 @@ export function newNodeClient(opts: {
         throw new BrainError({
           code: "full_scan_not_allowed",
           message: allowFullScan === true
-            ? `Schema ${wire} has no recent alternate, so Brain cannot list every record.`
+            ? `Schema ${wire} has no sorted updated_at field, so Brain cannot list every record.`
             : `queryAll on schema ${wire} has no key filter and allowFullScan is not set. ` +
               "Product paths must name a key. Pass allowFullScan only for an admin drain.",
           hint: "Use a keyed query, or allowFullScan: true for a deliberate admin drain of a product schema.",
         });
       }
-      return drainRange(rangeRead(wire, { hash: "all" }, "recent"), fields);
+      return drainRange(recentRead(wire), fields);
     }
     const plan = planFilter(wire, schema, filter as Record<string, unknown>);
     if (plan.mode === "points") {
@@ -1019,13 +1041,13 @@ export function newNodeClient(opts: {
       if (!hasRecent(schema)) {
         throw new BrainError({
           code: "membership_via_recent_required",
-          message: `Schema ${wire} has no recent alternate, so Brain cannot list its keys.`,
+          message: `Schema ${wire} has no sorted updated_at field, so Brain cannot list its keys.`,
         });
       }
       const read: ReadItem = {
         schema: wire,
-        via: "recent",
-        range: { hash: "all" },
+        via: viaName(wire, "updated_at"),
+        range: {} as unknown as Range,
         keys_only: true,
         limit: listOpts.limit ?? QUERY_PAGE_SIZE,
         ...(listOpts.cursor ? { cursor: listOpts.cursor } : {}),
@@ -1065,7 +1087,7 @@ export function newNodeClient(opts: {
       const read: ReadItem = {
         schema: wire,
         via,
-        range: rangeSpec(range.hash, range),
+        range: viaRangeSpec(range),
         ...(limit !== undefined ? { limit } : {}),
         ...(cursor ? { cursor } : {}),
         ...(keysOnly ? { keys_only: true } : {}),
@@ -1248,8 +1270,23 @@ function appRouteUnavailable(path: string): never {
   });
 }
 
-function hasRecent(schema: { alternate_keys?: object } | undefined): boolean {
-  return !!schema?.alternate_keys && Object.hasOwn(schema.alternate_keys, "recent");
+function hasRecent(schema: { field_keys?: object } | undefined): boolean {
+  return !!schema?.field_keys && Object.hasOwn(schema.field_keys, "updated_at");
+}
+
+/** Every record of a schema, newest first: a read of the sorted `updated_at` field. */
+function recentRead(wire: string): ReadItem {
+  return { schema: wire, via: viaName(wire, "updated_at"), range: {} as unknown as Range };
+}
+
+// The node waits up to 10 seconds for a fill, so a few attempts cover a long one.
+const ALTERNATE_KEY_FILLING_ATTEMPTS = 12;
+
+function isKeyFilling(problem: unknown): boolean {
+  const text = problem instanceof Error ? problem.message
+    : problem && typeof problem === "object" && "message" in problem ? String((problem as { message: unknown }).message)
+    : "";
+  return text.includes("alternate key filling");
 }
 
 function textCursor(value: string | null | undefined): string | null {
@@ -1321,8 +1358,8 @@ function batchReadItem(wire: string, item: BatchRead): ReadItem {
   const cursor = item.cursor && item.cursor.length > 0 ? item.cursor : undefined;
   return {
     schema: wire,
-    range: rangeSpec(item.range.hash, item.range),
-    ...(item.via && item.via.length > 0 ? { via: item.via } : {}),
+    range: item.kind === "via" ? viaRangeSpec(item.range) : rangeSpec(item.range.hash, item.range),
+    ...(item.kind === "via" ? { via: item.via } : {}),
     ...(item.limit !== undefined ? { limit: item.limit } : {}),
     ...(cursor ? { cursor } : {}),
   };
@@ -1371,8 +1408,21 @@ function rangeSpec(
   return { hash };
 }
 
-function rangeRead(schema: string, range: Range, via?: string): ReadItem {
-  return { schema, range, ...(via ? { via } : {}) };
+/** The range of a read through a marked field. Prefix and bounds are different forms. */
+function viaRangeSpec(range: ViaRange): Range {
+  const out: Record<string, unknown> = {};
+  if (range.hash !== undefined && range.hash.length > 0) out.hash = range.hash;
+  if (range.prefix && range.prefix.length > 0) {
+    out.prefix = range.prefix;
+  } else {
+    if (range.start && range.start.length > 0) out.start = range.start;
+    if (range.end && range.end.length > 0) out.end = range.end;
+  }
+  return out as unknown as Range;
+}
+
+function rangeRead(schema: string, range: Range): ReadItem {
+  return { schema, range };
 }
 
 function namedFilter(filter: object): string | null {
@@ -1396,9 +1446,8 @@ function planFilter(
   if (kind === "HashKey") {
     const hash = filter.HashKey;
     if (typeof hash !== "string" || hash.length === 0) invalidQuery("HashKey needs a non-empty hash.");
-    const via = typeof filter.via === "string" && filter.via.length > 0 ? filter.via : undefined;
-    if (via || schema?.schema_type === "HashRange") {
-      return { mode: "range", read: rangeRead(wire, { hash }, via) };
+    if (schema?.schema_type === "HashRange") {
+      return { mode: "range", read: rangeRead(wire, { hash }) };
     }
     return { mode: "points", reads: [pointRead(wire, hash, null)] };
   }

@@ -26,9 +26,9 @@ Decision: `decision-2026-10-09-retire-all-tests-and-test-coverage`.
 - Keep product code and non-test build, format, lint, secret, and deployment checks.
 <!-- last-stack:no-tests:end -->
 
-## Schema-owned values and named alternate keys (Tom, 2026-10-29)
+## Schema-owned values and alternate keys (Tom, 2026-10-29)
 
-New designs use one schema with named alternate keys for the same records.
+New designs use one schema with fields marked as alternate keys for the same records. Brain sends no key value: LastDB computes the entries from the record.
 Canonical field reuse supplies definitions, not shared record values.
 Preserve existing schemas until an explicit conversion. Keep record order, cursors, complete membership, and primary mutation keys.
 Use the compound-key contract. Preserve each app's declared key order.

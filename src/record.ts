@@ -11,7 +11,7 @@ import {
   isLoopbackNodeUrl,
 } from "./client.ts";
 import { newSearchClientFromCfg } from "./write-context.ts";
-import { keyPage } from "./multi-key.ts";
+import { keyPage, viaName } from "./multi-key.ts";
 import type { Config } from "./config.ts";
 import {
   hydrateRecord,
@@ -708,7 +708,7 @@ export async function listLiveSlugsPage(
   schemaHash: string,
   limit: number = NO_MATCH_PROBE_PAGE_LIMIT,
 ): Promise<string[]> {
-  const rows = (await keyPage(node, schemaHash, "recent", { HashKey: "all" }, LIVE_SLUG_PAGE_FIELDS, limit)).results;
+  const rows = (await keyPage(node, { schema: schemaHash, field: "updated_at", fields: LIVE_SLUG_PAGE_FIELDS, limit })).results;
   const slugs: string[] = [];
   for (const row of rows) {
     const f = (row.fields ?? {}) as Record<string, unknown>;
@@ -746,10 +746,10 @@ export async function sampleLiveSlugPages(
     return out;
   }
   const hits = await node.readBatch(schemaHashes.map((schemaHash) => ({
-    kind: "range" as const,
+    kind: "via" as const,
     schemaHash,
-    via: "recent",
-    range: { hash: "all" },
+    via: viaName(schemaHash, "updated_at"),
+    range: {},
     fields: LIVE_SLUG_PAGE_FIELDS,
     limit,
   })));
@@ -770,7 +770,7 @@ export async function sampleLiveSlugPages(
         return {
           error: new BrainError({
             code: "multi_key_read_failed",
-            message: `The ${schemaHash}/recent read did not return a valid named-key page.`,
+            message: `The ${schemaHash} updated_at read did not return a valid named-key page.`,
           }),
         };
       }
