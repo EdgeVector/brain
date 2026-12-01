@@ -26,13 +26,12 @@ def save(path, value):
 
 
 def memory(pid):
+    """Resident set size in bytes from `ps` (the same on macOS and Linux); 0 when the process has ended."""
     try:
-        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
-            if line.startswith("VmRSS:"):
-                return int(line.split()[1]) * 1024
-    except FileNotFoundError:
-        pass
-    return 0
+        text = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
+        return int(text) * 1024 if text else 0
+    except (ValueError, subprocess.TimeoutExpired):
+        return 0
 
 
 def app(args, node, destination, label, phase, samples=0, tag=None):
@@ -322,8 +321,8 @@ def main():
     parser.add_argument("--samples", type=int, default=5)
     parser.add_argument("--repeats", type=int, default=3)
     args = parser.parse_args()
-    if os.environ.get("GITHUB_ACTIONS") != "true" or platform.system() != "Linux":
-        parser.error("Measurements run only in Linux GitHub Actions")
+    if os.environ.get("GITHUB_ACTIONS") != "true" or platform.system() != "Darwin":
+        parser.error("Measurements run only in macOS GitHub Actions (LastDB ships only the Apple silicon nightly)")
     if not 1 <= args.samples <= 20 or not 1 <= args.repeats <= 5:
         parser.error("Use 1..20 samples and 1..5 repeats")
     if args.mode == "read" and (args.records != 1000 or args.samples != 5 or args.repeats != 3 or args.body_bytes != 0):

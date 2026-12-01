@@ -24,7 +24,8 @@ env:
   CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    # LastDB releases only the Apple silicon nightly (EdgeVector/lastdb #1985).
+    runs-on: macos-15
     timeout-minutes: 30
     outputs:
       tag: ${{ steps.nightly.outputs.tag }}
@@ -44,7 +45,7 @@ jobs:
       - run: node --check scripts/brain_latency.mjs
       - name: Fetch and verify the latest lastdb nightly
         id: lastdb
-        uses: EdgeVector/.github/lastdb-node@9e14e0a569c77c7e7229ff9b6e00664c597ccabe
+        uses: EdgeVector/.github/lastdb-node@52abc7a93c834d25217ee1b36479fa9a74ec280b
         with:
           start: "false"
       - name: Name the one daemon for both arms
@@ -64,7 +65,7 @@ jobs:
           cp "$LASTDBD" "$RUNNER_TEMP/brain-binaries/after"
           printf 'tag=%s\noid=%s\nbefore_tag=%s\nbefore_oid=%s\n' "$TAG" "$OID" "$TAG" "$OID" >> "$GITHUB_OUTPUT"
           cd "$RUNNER_TEMP/brain-binaries"
-          sha256sum before after > SHA256SUMS
+          shasum -a 256 before after > SHA256SUMS
       - name: Retain the lastdb support code of the nightly source
         env:
           LASTDB_REVISION: ${{ steps.nightly.outputs.oid }}
@@ -97,7 +98,8 @@ jobs:
   measure:
     name: ${{ matrix.mode }}-latency-${{ matrix.records }}
     needs: [build]
-    runs-on: ubuntu-24.04
+    # LastDB releases only the Apple silicon nightly (EdgeVector/lastdb #1985).
+    runs-on: macos-15
     timeout-minutes: 360
     strategy:
       fail-fast: false
@@ -139,7 +141,7 @@ jobs:
       - name: Verify the downloaded program checksums
         run: |
           cd "$RUNNER_TEMP/brain-binaries"
-          sha256sum --check SHA256SUMS
+          shasum -a 256 --check SHA256SUMS
           chmod +x before after
       - name: Measure the actual app operations before and after
         env:
