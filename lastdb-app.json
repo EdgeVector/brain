@@ -11,6 +11,7 @@
     "runtime": "bun",
     "entrypoint": "src/cli.ts"
   },
+  "dependencies": [],
   "schemas": [
     {
       "name": "Design",
