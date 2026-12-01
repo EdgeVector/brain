@@ -2,7 +2,7 @@
 // Every list is newest first (updated_at), then by slug, then by record type.
 import { BrainError, type NodeClient } from "./client.ts";
 import type { Config } from "./config.ts";
-import { keyPages, type KeyPageRequest, type ViaField } from "./multi-key.ts";
+import { keyPage, keyPages, type KeyPageRequest, type NamedPage, type ViaField } from "./multi-key.ts";
 import { RECORD_TYPES, isRecordType, type RecordType } from "./schemas.ts";
 
 type Scope = { type?: RecordType; status?: string; design?: string; updatedSinceMs?: number };
@@ -42,7 +42,35 @@ export async function namedRecordPage(
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
     throw new BrainError({ code: "invalid_list_scope", message: "The page limit is 1 to 500." });
   }
-  return assembleNamedPage(scope, cursor, limit, await keyPages(node, streamRequests(cfg, scope, cursor, limit)));
+  const requests = streamRequests(cfg, scope, cursor, limit);
+  const pages = await keyPages(node, requests);
+  await topUpAfterAnchor(node, requests, pages, anchorOf(cursor, contextOf(scope)), limit, scope.type ? [scope.type] : [...RECORD_TYPES]);
+  return assembleNamedPage(scope, cursor, limit, pages);
+}
+
+/**
+ * A read starts at the anchor's own millisecond, and records of that millisecond
+ * that were already listed come first. When several records share the millisecond,
+ * they use up the read window and the page would hold fewer than `limit` records.
+ * Read on from the stream's cursor until `limit` records follow the anchor.
+ */
+async function topUpAfterAnchor(
+  node: NodeClient, requests: KeyPageRequest[], pages: NamedPage[], anchor: Anchor | null, limit: number, types: RecordType[],
+): Promise<void> {
+  if (!anchor) return;
+  for (let index = 0; index < pages.length; index += 1) {
+    for (let round = 0; round < 100; round += 1) {
+      const page = pages[index]!;
+      const fresh = page.results.filter((row) => {
+        const ms = rowMillis(row.fields.updated_at);
+        return after({ ms, slug: row.key.hash!, type: types[index]! }, anchor);
+      }).length;
+      if (fresh >= limit || !page.has_more || page.next_cursor === undefined) break;
+      const next = await keyPage(node, { ...requests[index]!, cursor: page.next_cursor });
+      pages[index] = { results: [...page.results, ...next.results], has_more: next.has_more,
+        ...(next.next_cursor !== undefined ? { next_cursor: next.next_cursor } : {}) };
+    }
+  }
 }
 
 function streamRequests(
