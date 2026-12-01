@@ -4,6 +4,7 @@
 Both arms run the same daemon: the latest lastdb nightly. The comparison measures the app change only.
 """
 import argparse
+import ctypes
 import json
 import math
 import os
@@ -25,14 +26,39 @@ def save(path, value):
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
 
 
+class _TaskInfo(ctypes.Structure):
+    """Apple proc_taskinfo. Resident size is the second field, in bytes."""
+
+    _fields_ = [
+        ("virtual_size", ctypes.c_uint64), ("resident_size", ctypes.c_uint64),
+        ("total_user", ctypes.c_uint64), ("total_system", ctypes.c_uint64),
+        ("threads_user", ctypes.c_uint64), ("threads_system", ctypes.c_uint64),
+        ("policy", ctypes.c_int32), ("faults", ctypes.c_int32), ("pageins", ctypes.c_int32),
+        ("cow_faults", ctypes.c_int32), ("messages_sent", ctypes.c_int32),
+        ("messages_received", ctypes.c_int32), ("syscalls_mach", ctypes.c_int32),
+        ("syscalls_unix", ctypes.c_int32), ("csw", ctypes.c_int32), ("threadnum", ctypes.c_int32),
+        ("numrunning", ctypes.c_int32), ("priority", ctypes.c_int32),
+    ]
+
+
+_PROC_PIDTASKINFO = 4
+_libproc = None
+
+
 def memory(pid):
-    try:
-        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
-            if line.startswith("VmRSS:"):
-                return int(line.split()[1]) * 1024
-    except FileNotFoundError:
-        pass
-    return 0
+    """Resident bytes of one owned process. A missed sample is zero and does not lower a peak."""
+    global _libproc
+    if _libproc is None:
+        library = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+        library.proc_pidinfo.argtypes = [
+            ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+        library.proc_pidinfo.restype = ctypes.c_int
+        _libproc = library
+    info = _TaskInfo()
+    written = _libproc.proc_pidinfo(pid, _PROC_PIDTASKINFO, 0, ctypes.byref(info), ctypes.sizeof(info))
+    if written < _TaskInfo.resident_size.offset + ctypes.sizeof(ctypes.c_uint64):
+        return 0
+    return int(info.resident_size)
 
 
 def app(args, node, destination, label, phase, samples=0, tag=None):
@@ -158,6 +184,12 @@ def nightly_node(Node):
             version = json.loads((self.output / "version.json").read_text())
             if "-nightly." not in json.dumps(version) or f".g{self.revision[:9]}" not in json.dumps(version):
                 raise RuntimeError("The actual daemon version is not the nightly of the selected revision")
+
+        def memory_bytes(self):
+            # The fetched helper reads /proc. Sample the daemon the same way as the client.
+            if self.process is None or self.process.poll() is not None:
+                return None
+            return memory(self.process.pid) or None
 
     return NightlyNode
 
