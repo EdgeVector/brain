@@ -61,7 +61,7 @@ jobs:
           lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh probe "$RUNNER_TEMP/registry-source"
       - name: Install dependencies and typecheck
         run: |
-          bun install --frozen-lockfile
+          bash scripts/bun-install-frozen.sh
           bun run typecheck
       - name: Write, read, page and search through the app's commands
         run: lastdb dev exec --as-app brain owner -- bash scripts/check-on-node.sh
