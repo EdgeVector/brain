@@ -10,7 +10,8 @@ import { syncOwnedModel } from "../owned-schema-init.ts";
 
 import { existsSync, readFileSync } from "node:fs";
 
-import { newNodeClient, BrainError, nodeDownHint, defaultFolddbSocketPath, isLoopbackNodeUrl, type Verbose } from "../client.ts";
+import { discoveredSocketPathOrUndefined } from "../node-socket.ts";
+import { newNodeClient, BrainError, nodeDownHint, isLoopbackNodeUrl, type Verbose } from "../client.ts";
 import { UNIQUE_SCHEMAS } from "../schemas.ts";
 import {
   CONFIG_VERSION,
@@ -150,9 +151,6 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
   }
 
   const nodeUrl = resolveNodeUrl(opts, existing);
-  // Resolve the socket path for node requests. Persist it so later commands
-  // use the same socket without re-supplying BRAIN_FOLDDB_SOCKET or LASTDB_HOME.
-  const nodeSocketPath = defaultFolddbSocketPath(existing?.nodeSocketPath);
   // Always echo which node we're targeting and where the URL came from — a dev
   // re-running `init` to confirm "which node am I actually pointed at?" needs
   // the answer on every run.
@@ -164,18 +162,19 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
   } else {
     nodeUrlSource = "default";
   }
-  print(`[1/${STEPS}] targeting node at ${formatNodeTarget(nodeUrl)} (${nodeUrlSource})`);
+  // The socket the SDK finds, for the lines that name the node.
+  const socketPath = await discoveredSocketPathOrUndefined();
+  print(`[1/${STEPS}] targeting node at ${formatNodeTarget(nodeUrl, socketPath)} (${nodeUrlSource})`);
 
   const userHash = existing?.userHash && existing.userHash.length > 0 ? existing.userHash : "local";
   print(`[2/${STEPS}] pinning ${UNIQUE_SCHEMAS.length} brain schemas to exact names`);
   const config = syncOwnedModel({
     configVersion: CONFIG_VERSION, nodeUrl, userHash, schemaHashes: {},
-    nodeSocketPath,
   }, existing);
   print(`[3/${STEPS}] writing config at ${configPath}`);
   writeConfig(config, configPath, priorConfig);
   const consent = await establishConsentInline({
-    nodeUrl, userHash, print, verbose: opts.verbose, socketPath: nodeSocketPath,
+    nodeUrl, userHash, print, verbose: opts.verbose,
     nonInteractiveGrant: opts.grantConsent, ...opts.consent,
   });
   // Start the index and return. LastSeek builds in the background. A missing
@@ -194,14 +193,14 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
     const message = error instanceof Error ? error.message : String(error);
     print(`LastSeek index did not start (${message}). Run \`${BRAIN_INDEX_COMMAND}\` to retry.`);
   }
-  printNextSteps(print, { nodeUrl, configPath, consent, reinitialized: existing !== null });
+  printNextSteps(print, { nodeUrl, socketPath, configPath, consent, reinitialized: existing !== null });
   return { config, bootstrapped: false, consent };
 }
 
-export function formatNodeTarget(nodeUrl: string): string {
+export function formatNodeTarget(nodeUrl: string, socketPath?: string): string {
   if (!isLoopbackNodeUrl(nodeUrl)) return nodeUrl;
   // Socket-first: never advertise the retired TCP control plane to users.
-  return `unix:${defaultFolddbSocketPath()}`;
+  return socketPath === undefined ? nodeUrl : `unix:${socketPath}`;
 }
 
 /**
@@ -217,6 +216,8 @@ export function printNextSteps(
   print: (line: string) => void,
   ctx: {
     nodeUrl: string;
+    /** The socket the SDK found, when there is one. */
+    socketPath?: string | undefined;
     configPath: string;
     consent: EstablishConsentResult;
     reinitialized: boolean;
@@ -226,7 +227,7 @@ export function printNextSteps(
   if (ctx.reinitialized) {
     print(``);
     print(
-      `Already initialized on ${formatNodeTarget(ctx.nodeUrl)} (config: ${ctx.configPath}) — try \`brain ask "<question>"\` to find a record, or \`brain list\` for a sample of what's there.`,
+      `Already initialized on ${formatNodeTarget(ctx.nodeUrl, ctx.socketPath)} (config: ${ctx.configPath}) — try \`brain ask "<question>"\` to find a record, or \`brain list\` for a sample of what's there.`,
     );
     return;
   }
@@ -241,7 +242,7 @@ export function printNextSteps(
   print(`  5. Connect it to your AI agent: brain mcp install`);
   print(`        (one shot — gives your agent the brain_* tools by registering brain with Claude Code AND appends the usage instructions to ./CLAUDE.md so it actually uses the brain; \`brain-mcp\` is already on your PATH from the global \`bun add -g\` install — from a contributor source checkout, run \`bun link\` first)`);
   print(`        → then \`brain doctor --mcp\` to confirm the agent surface boots and serves the brain_* tools. (Doing it by hand instead? \`claude mcp add brain brain-mcp\` then \`brain mcp instructions >> CLAUDE.md\`.)`);
-  print(`  Data lives on the node at ${formatNodeTarget(ctx.nodeUrl)} (config: ${ctx.configPath}).`);
+  print(`  Data lives on the node at ${formatNodeTarget(ctx.nodeUrl, ctx.socketPath)} (config: ${ctx.configPath}).`);
 
   // Remote approval is performed by the target node owner.
   if (ctx.consent.state === "skipped" && ctx.consent.reason === "non_tty") {

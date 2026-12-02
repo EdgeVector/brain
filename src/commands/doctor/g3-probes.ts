@@ -590,7 +590,6 @@ export async function runWriteRoundtripProbe(
     userHash: cfg.userHash,
   };
   if (verbose) wnOpts.verbose = verbose;
-  if (cfg.nodeSocketPath !== undefined) wnOpts.socketPath = cfg.nodeSocketPath;
   if (opts.capabilityStore) wnOpts.store = opts.capabilityStore;
   const { node } = (opts.writeNodeFactory ?? newWriteNodeClient)(wnOpts);
 

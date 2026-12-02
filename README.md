@@ -4,9 +4,10 @@ A CLI named `brain` that uses LastDB as the storage engine for a personal brain.
 
 ## Prerequisites
 
-Use LastDB API 29 or later and Bun 1.3.10 or later. Brain connects to the
-configured owner Unix socket. Check it with `lastdb status`. The default socket
-is `~/.lastdb/data/folddb.sock`. Set `LASTDB_HOME` or `BRAIN_FOLDDB_SOCKET`
+Use LastDB API 52 or later and Bun 1.3.10 or later. Brain reaches the node
+through the `@lastdb/app-sdk` package, which finds the socket: the launcher's
+`LASTDB_SOCKET_PATH`, else the node home (`LASTDB_HOME`, default `~/.lastdb`).
+Check the node with `lastdb status`. Set `LASTDB_SOCKET_PATH` or `LASTDB_HOME`
 when selecting another node.
 
 ## Quick start
@@ -166,7 +167,7 @@ NOTE
 **Green example:**
 
 ```
-[PASS] config  — node=unix:<home>/data/folddb.sock
+[PASS] config  — node=unix:<socket the SDK found>
 [PASS] node-reachable
 [PASS] node-provisioned  — The app id authorizes Brain. Identity is not probed.
 [PASS] schemas-loaded  — 10/10 record schemas pinned to brain/<Name>
@@ -180,7 +181,7 @@ The `[WARN]` line at the bottom is always emitted. It is disclosure, not detecti
 **Red example** (config still pins hex hashes after schemas moved to owned names):
 
 ```
-[PASS] config  — node=unix:<home>/data/folddb.sock
+[PASS] config  — node=unix:<socket the SDK found>
 [PASS] node-reachable
 [PASS] node-provisioned  — The app id authorizes Brain. Identity is not probed.
 [FAIL] schemas-loaded  — re-run brain init to replace pins: Design, Task
@@ -457,7 +458,7 @@ methodology and the regression-guard CI job that keeps these numbers honest.
 ```
 brain CLI (TypeScript / Bun)
    │
-   └──── Unix socket ──────────────► LastDB (`<home>/data/folddb.sock`)
+   └──── Unix socket ──────────────► LastDB (the socket the SDK finds)
                                       persistence, indexing, mutations
 ```
 
@@ -480,7 +481,7 @@ Top errors you'll hit and the fix:
 
 - **The local node socket is unreachable**
   Run `lastdb status` and check the configured LastDB service.
-  Set `LASTDB_HOME` or `BRAIN_FOLDDB_SOCKET` to select the intended owner socket.
+  Set `LASTDB_SOCKET_PATH` or `LASTDB_HOME` to select the intended socket.
 
 - **`error: Node not set up — run \`brain doctor\` for a full diagnosis.`**  
   The node is running but not provisioned. Run `brain init`.

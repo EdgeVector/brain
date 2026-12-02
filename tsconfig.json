@@ -26,24 +26,7 @@
     "skipLibCheck": true,
     "noEmit": true,
 
-    "allowImportingTsExtensions": true,
-
-    // The @lastdb/app-sdk is vendored as a committed prebuilt directory under
-    // vendor/ rather than installed as a package. A relative `file:` dependency
-    // does NOT survive a `bun add github:EdgeVector/brain` install — bun extracts
-    // the repo tarball but never runs a nested install for brain's own file:
-    // deps, so no node_modules/@lastdb/app-sdk symlink is created and the bare
-    // specifier fails to resolve at runtime. Resolving `@lastdb/app-sdk` via a
-    // tsconfig path alias instead removes the install-time dependency entirely:
-    // bun honors these paths relative to the ENTRYPOINT's directory (verified for
-    // a globally-installed bin run from any cwd), so it resolves whether brain is
-    // a local clone or installed under node_modules/brain/ from a github:
-    // specifier. To refresh the SDK, replace vendor/lastdb-app-sdk/ with a freshly
-    // unpacked @lastdb/app-sdk tarball (tar xzf … --strip-components=1).
-    "baseUrl": ".",
-    "paths": {
-      "@lastdb/app-sdk": ["./vendor/lastdb-app-sdk"]
-    }
+    "allowImportingTsExtensions": true
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist"]

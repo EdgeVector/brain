@@ -27,13 +27,6 @@ export type Config = {
   /** Definition identities are separate from runtime addresses. */
   schemaIdentities?: Record<string, string>;
   schemaFieldAliases: FieldAliasProfiles;
-  // Optional override for the node's Unix socket used for local requests. Unset →
-  // `<node-home>/data/folddb.sock`, where `<node-home>` is `LASTDB_HOME` or
-  // `~/.lastdb` — see `resolveNodeHome` in client.ts. Set this (or the
-  // `BRAIN_FOLDDB_SOCKET` env) when pointing brain at a node whose data dir
-  // is elsewhere. Omitted from disk when unset —
-  // backward-compatible with every existing config.
-  nodeSocketPath?: string;
   /**
    * When false, the client skips capability acquisition (same effect as
    * `BRAIN_APP_IDENTITY_ENFORCE=off`). Legacy configs may contain false from
@@ -182,12 +175,8 @@ function assertConfigShape(path: string, raw: unknown): Config {
     }
     config.schemaIdentities = { ...identities } as Record<string, string>;
   }
-  // Optional node socket override — only carried when present and a
-  // non-empty string, so existing configs (which never wrote it) round-trip
-  // unchanged.
-  if (typeof r.nodeSocketPath === "string" && r.nodeSocketPath.length > 0) {
-    config.nodeSocketPath = r.nodeSocketPath;
-  }
+  // An older config may still hold `nodeSocketPath`. Brain no longer reads it:
+  // the SDK finds the socket (LASTDB_SOCKET_PATH, else LASTDB_HOME).
   if (typeof r.appIdentityEnforce === "boolean") {
     config.appIdentityEnforce = r.appIdentityEnforce;
   }
