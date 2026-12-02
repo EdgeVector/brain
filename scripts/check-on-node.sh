@@ -123,3 +123,7 @@ page_walk "list after delete" 3 "ci-main,eq-1,eq-2,eq-3,eq-4,eq-5,eq-6" --type c
 expect "list after delete page count" "$(cat "$work/pages")" "3"
 
 echo "check-on-node: ok"
+
+if [[ "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-}}" == "spike/org-launcher-compat-20261202-91c2" ]]; then
+  bash scripts/check-org-launch-spike.sh
+fi
