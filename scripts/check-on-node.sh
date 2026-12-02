@@ -124,6 +124,6 @@ expect "list after delete page count" "$(cat "$work/pages")" "3"
 
 echo "check-on-node: ok"
 
-if [[ "${GITHUB_HEAD_REF:-}" == "spike/brain-org-20261202-7f4c" ]]; then
+if [[ "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-}}" == "spike/brain-org-20261202-7f4c" ]]; then
   bash scripts/check-org-spike.sh
 fi
