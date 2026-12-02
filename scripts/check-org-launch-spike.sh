@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One-off CI exercise. The app clients receive only their usual launcher environment.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "Org launcher check failed at line $LINENO" >&2' ERR
 [[ "${GITHUB_ACTIONS:-}" == true && -d "${RUNNER_TEMP:-}" ]] || exit 2
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -42,7 +43,7 @@ cat > "$work/client/lastdb-app.json" <<'MANIFEST'
     "descriptive_name": "Org launch note",
     "purpose_statement": "Synthetic note for the independent app client.",
     "schema_type": "Hash",
-    "record_keys": {"primary": {"kind": "hash"}},
+    "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
     "fields": ["text"],
     "field_types": {"text": "String"},
     "field_descriptions": {"text": "Note text."},
