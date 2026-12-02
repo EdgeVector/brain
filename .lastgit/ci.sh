@@ -17,7 +17,7 @@ for f in .lastgit/*.sh bin/* scripts/*.sh; do
 done
 
 echo "== dependencies =="
-bun install --frozen-lockfile
+bash scripts/bun-install-frozen.sh
 
 echo "== typecheck =="
 bun run typecheck

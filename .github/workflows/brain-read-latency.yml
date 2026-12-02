@@ -40,7 +40,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.3.10'
-      - run: bun install --frozen-lockfile
+      - run: bash scripts/bun-install-frozen.sh
       - run: bun run typecheck
       - run: node --check scripts/brain_latency.mjs
       - name: Fetch and verify the latest lastdb nightly
@@ -116,7 +116,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.3.10'
-      - run: bun install --frozen-lockfile
+      - run: bash scripts/bun-install-frozen.sh
       - name: Retain the source reader and daemon support code
         env:
           LASTDB_REVISION: ${{ needs.build.outputs.oid }}
