@@ -514,6 +514,23 @@ The tests were deleted on 2026-10-09. The merge gate runs the shell syntax check
 bun run typecheck  # strict tsc --noEmit
 ```
 
+## CI on a real node
+
+`node-proof` (in `ci-required.yml`) starts a node with `lastdb dev up`, installs this checkout on it
+(`lastdb dev install owner "$PWD"`), runs the manifest's `install.prepare` and `install.probe` in a clean
+clone, and runs `scripts/check-on-node.sh` as the installed app: put, get, append, status, keyword search,
+list paging over records with equal update times, `--updated-since`, and delete, with the outputs compared.
+Semantic search needs LastSeek and is not covered. To run it by hand:
+
+```bash
+lastdb dev up && lastdb dev install owner "$PWD"
+lastdb dev exec --as-app brain owner -- bash scripts/check-on-node.sh
+lastdb dev down --delete
+```
+
+`brain-read-latency.yml` compares the base commit and this commit on two `lastdb dev` sessions
+(`before`, `after`) of the newest nightly, as the installed app. It runs only in CI.
+
 ## Graph adjacency boost
 
 Phase 3 of the knowledge graph adds a second ranking signal to `brain ask`: a
