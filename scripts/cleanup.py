@@ -1,11 +1,7 @@
-"""Explicit cleanup through the real owner socket in the existing CI operation.
+"""Explicit storage cleanup of one generated node, through the `lastdb` command.
 
-Previously imported from lastdb scripts/disk_v2/cleanup.py, removed in 9ae222b76.
-The node still answers GET and POST /api/db/cleanup with the same cleanup receipt.
+`lastdb admin storage cleanup --wait --json` answers with the cleanup receipt once the cleanup is complete.
 """
-
-import time
-import uuid
 
 
 def validate(receipt):
@@ -27,22 +23,8 @@ def validate(receipt):
         raise RuntimeError("cleanup lacks a durable request identity or completion time")
 
 
-def request_and_wait(node):
-    request_id = str(uuid.uuid4())
-    first, _, _ = node.call("/api/db/cleanup", {"request_id": request_id})
-    target = first["cleanup"]["target"]
-    until = time.monotonic() + 300
-    while True:
-        value, _, _ = node.call("/api/db/cleanup")
-        receipt = value["cleanup"]
-        if receipt["request_id"] != request_id or receipt["target"] != target:
-            raise RuntimeError("cleanup request identity or target changed")
-        if receipt["complete"]:
-            validate(receipt)
-            repeated, _, _ = node.call("/api/db/cleanup", {"request_id": request_id})
-            if repeated["cleanup"] != receipt:
-                raise RuntimeError("same-id cleanup repeat changed its completed receipt")
-            return receipt
-        if receipt["phase"] in ("retrying", "recovery_required") or time.monotonic() >= until:
-            raise RuntimeError(f"cleanup did not complete: {receipt}")
-        time.sleep(0.25)
+def request_and_wait(session):
+    """Run the cleanup on the session's node, wait for it, and return its validated receipt."""
+    receipt = session.lastdb("admin", "storage", "cleanup", "--wait", "--json", "--timeout", "300")
+    validate(receipt)
+    return receipt

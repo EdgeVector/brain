@@ -124,6 +124,8 @@ export class BrainError extends Error {
   // discard the cached token, silently re-acquire, retry once, or surface.
   readonly capabilityReason?: string;
   readonly capabilityDetail?: Capability403Detail;
+  // The error code the app API sent (`schema_absent`, `key_filling`, ...), when this error came from it.
+  appApiCode?: string;
   constructor(opts: {
     code: string;
     message: string;
@@ -1777,7 +1779,9 @@ function mapSdkDataError(
   // the node reports, the brew command); wrapping it as "HTTP 400" would bury
   // the fact that the NODE is the side that moved.
   if (err instanceof AppApiError) {
-    return mapNodeError(err.status, { error: { code: err.code, message: err.message } }, path);
+    const mapped = mapNodeError(err.status, { error: { code: err.code, message: err.message } }, path);
+    mapped.appApiCode = err.code;
+    return mapped;
   }
   if (err instanceof NodeTooOldError) {
     return new BrainError({

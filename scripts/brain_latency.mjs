@@ -1,10 +1,12 @@
 // CI measurements use the normal app on owned generated homes. No responses are simulated.
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import { resolve, join } from "node:path";
 
-if (process.env.GITHUB_ACTIONS !== "true" || process.env.LASTDB_ISOLATED_COPY !== "1") {
-  throw Error("This command runs only against generated CI homes");
+// The harness (scripts/brain_read_latency.py) runs this as the installed app on a `lastdb dev` node.
+if (process.env.BRAIN_LATENCY_CI !== "1" || !process.env.LASTDB_APP) {
+  throw Error("This command runs only as the installed app on a generated CI node");
 }
 const [phase, settingsPath, outputPath] = process.argv.slice(2);
 if (!phase || !settingsPath || !outputPath) throw Error("Expected phase, settings, and output paths");
@@ -224,22 +226,22 @@ function checkRecords(items, expected, selectedFields, allowed) {
   }
 }
 
-async function primaryRows(node, cfg, numbers) {
+async function primaryRows(_node, cfg, numbers) {
   const rows = new Map();
   const reads = numbers.map((number) => {
     const item = input(number);
     return { schema: cfg.schemaHashes[item.type], key: { hash: item.record.slug, range: null } };
   });
-  // One /v1/read list, at most 64 keys. A missing key is an empty page.
+  // One SDK read list, at most 64 keys. A missing key is an empty page.
   // The stored record is compared under `fields`, the same names as before.
+  const { connect } = await import("@lastdb/app-sdk");
+  const db = await connect({ appId: "brain", requireApiVersion: 0 });
   for (let offset = 0; offset < reads.length; offset += 64) {
     const chunk = reads.slice(offset, offset + 64);
-    const response = await node.rawCall("POST", "/v1/read", { reads: chunk });
-    const result = response.json;
-    require(response.status === 200 && Array.isArray(result?.results) && result.results.length === chunk.length,
-      "The primary batch reply is incomplete");
-    for (const page of result.results) {
-      require(page && page.error == null && page.next_cursor == null
+    const results = await db.read(chunk);
+    require(results.length === chunk.length, "The primary batch reply is incomplete");
+    for (const page of results) {
+      require(page && !("error" in page) && page.next_cursor == null
         && Array.isArray(page.records) && page.records.length <= 1,
         "The primary batch contains an incomplete page");
       const stored = page.records[0];
@@ -254,6 +256,24 @@ async function primaryRows(node, cfg, numbers) {
 }
 
 let requests = 0, responseBytes = 0, profile = new Map();
+// Brain at the earlier revision sends its requests with `fetch`; the SDK transport of the later one
+// uses node:http. Count both the same way: requests, response bytes, and time per request label.
+function record(label, elapsed, bytes, captured) {
+  const aggregate = captured.get(label) ?? { requests: 0, elapsed_sum_ms: 0, max_ms: 0, response_bytes: 0 };
+  aggregate.requests++; aggregate.elapsed_sum_ms += elapsed; aggregate.max_ms = Math.max(aggregate.max_ms, elapsed); aggregate.response_bytes += bytes;
+  captured.set(label, aggregate);
+}
+const realEnd = http.ClientRequest.prototype.end;
+http.ClientRequest.prototype.end = function (...args) {
+  requests++;
+  const start = performance.now(), captured = profile, label = JSON.stringify({ path: String(this.path).split("?")[0] });
+  this.on("response", (res) => {
+    let bytes = 0;
+    res.on("data", (chunk) => { bytes += chunk.length; responseBytes += chunk.length; });
+    res.on("end", () => record(label, performance.now() - start, bytes, captured));
+  });
+  return realEnd.apply(this, args);
+};
 globalThis.fetch = new Proxy(globalThis.fetch, {
   async apply(target, receiver, args) {
     requests++;
@@ -269,10 +289,7 @@ globalThis.fetch = new Proxy(globalThis.fetch, {
       async pull(controller) {
         const part = await reader.read();
         if (part.done) {
-          const elapsed = performance.now() - start;
-          const aggregate = captured.get(label) ?? { requests: 0, elapsed_sum_ms: 0, max_ms: 0, response_bytes: 0 };
-          aggregate.requests++; aggregate.elapsed_sum_ms += elapsed; aggregate.max_ms = Math.max(aggregate.max_ms, elapsed); aggregate.response_bytes += bytes;
-          captured.set(label, aggregate); controller.close();
+          record(label, performance.now() - start, bytes, captured); controller.close();
         } else { bytes += part.value.byteLength; responseBytes += part.value.byteLength; controller.enqueue(part.value); }
       }, cancel(reason) { return reader.cancel(reason); },
     });
@@ -280,12 +297,17 @@ globalThis.fetch = new Proxy(globalThis.fetch, {
   },
 });
 
+// Peak resident bytes of this process, sampled while it runs.
+let clientPeakBytes = process.memoryUsage().rss;
+const sampler = setInterval(() => { clientPeakBytes = Math.max(clientPeakBytes, process.memoryUsage().rss); }, 50);
+sampler.unref();
 try {
   await run();
+  clientPeakBytes = Math.max(clientPeakBytes, process.memoryUsage().rss);
   writeFileSync(outputPath, JSON.stringify({ phase, source, label: settings.label, records: settings.records,
-    input_sha256: inputSha, body_bytes: corpus.reduce((total, item) => total + Buffer.byteLength(item.record.body), 0), samples, verification }, null, 2) + "\n");
+    input_sha256: inputSha, body_bytes: corpus.reduce((total, item) => total + Buffer.byteLength(item.record.body), 0), samples, verification, client_peak_bytes: clientPeakBytes }, null, 2) + "\n");
 } catch (error) {
   writeFileSync(outputPath, JSON.stringify({ phase, source, label: settings.label, records: settings.records,
-    input_sha256: inputSha, samples, verification, failure: String(error).slice(0, 1000) }, null, 2) + "\n");
+    input_sha256: inputSha, samples, verification, client_peak_bytes: clientPeakBytes, failure: String(error).slice(0, 1000) }, null, 2) + "\n");
   throw error;
 }

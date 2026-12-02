@@ -1,8 +1,13 @@
 name: Brain read latency
+# The earlier app and this app each run on their own `lastdb dev` node (sessions `before` and `after`)
+# of the newest lastdb nightly, as the installed app. The node never starts any other way.
 on:
   pull_request:
     paths:
       - 'src/**'
+      - 'package.json'
+      - 'bun.lock'
+      - 'lastdb-app.json'
       - 'scripts/brain_latency.mjs'
       - 'scripts/brain_read_latency.py'
       - 'scripts/cleanup.py'
@@ -17,21 +22,12 @@ concurrency:
   group: brain-native-latency-${{ github.ref }}
   cancel-in-progress: true
 env:
-  # The daemon names the DEV environment and declares schemas locally (lastdb#1142).
-  ENVIRONMENT: dev
   APP_BEFORE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
   APP_AFTER: ${{ github.event.pull_request.head.sha || github.sha }}
-  CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
   build:
-    # LastDB releases only the Apple silicon nightly (EdgeVector/lastdb #1985).
-    runs-on: macos-15
-    timeout-minutes: 30
-    outputs:
-      tag: ${{ steps.nightly.outputs.tag }}
-      oid: ${{ steps.nightly.outputs.oid }}
-      before_tag: ${{ steps.nightly.outputs.before_tag }}
-      before_oid: ${{ steps.nightly.outputs.before_oid }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -43,64 +39,13 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: node --check scripts/brain_latency.mjs
-      - name: Fetch and verify the latest lastdb nightly
-        id: lastdb
-        uses: EdgeVector/.github/lastdb-node@52abc7a93c834d25217ee1b36479fa9a74ec280b
-        with:
-          start: "false"
-      - name: Name the one daemon for both arms
-        id: nightly
-        env:
-          LASTDBD: ${{ steps.lastdb.outputs.lastdbd }}
-          LASTDB: ${{ steps.lastdb.outputs.lastdb }}
-          TAG: ${{ steps.lastdb.outputs.tag }}
-          OID: ${{ steps.lastdb.outputs.revision }}
-          VERSION: ${{ steps.lastdb.outputs.version }}
-          SHA256: ${{ steps.lastdb.outputs.sha256 }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir "$RUNNER_TEMP/brain-binaries"
-          cp "$LASTDBD" "$RUNNER_TEMP/brain-binaries/before"
-          cp "$LASTDBD" "$RUNNER_TEMP/brain-binaries/after"
-          printf 'tag=%s\noid=%s\nbefore_tag=%s\nbefore_oid=%s\n' "$TAG" "$OID" "$TAG" "$OID" >> "$GITHUB_OUTPUT"
-          cd "$RUNNER_TEMP/brain-binaries"
-          shasum -a 256 before after > SHA256SUMS
-      - name: Retain the lastdb support code of the nightly source
-        env:
-          LASTDB_REVISION: ${{ steps.nightly.outputs.oid }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          directory="$RUNNER_TEMP/lastdb-source"
-          git init "$directory"
-          git -C "$directory" remote add origin https://github.com/EdgeVector/lastdb.git
-          git -C "$directory" fetch --depth 1 origin "$LASTDB_REVISION"
-          git -C "$directory" checkout --detach FETCH_HEAD
-          test "$(git -C "$directory" rev-parse HEAD)" = "$LASTDB_REVISION"
-      - name: Retain the exact daemon programs
-        id: binaries
-        uses: actions/upload-artifact@v4
-        with:
-          name: brain-native-binaries-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/brain-binaries/
-          if-no-files-found: error
-          retention-days: 14
-      - name: Verify the binary artifact identity and expiry
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ARTIFACT_ID: ${{ steps.binaries.outputs.artifact-id }}
-          ARTIFACT_URL: ${{ steps.binaries.outputs.artifact-url }}
-          ARTIFACT_SHA256: ${{ steps.binaries.outputs.artifact-digest }}
-        run: |
-          python3 "$RUNNER_TEMP/lastdb-source/scripts/benchmarks/artifact.py" \
-            --output "$RUNNER_TEMP/binary-artifact-receipt"
+      - run: python3 -m py_compile scripts/brain_read_latency.py scripts/cleanup.py
   measure:
     name: ${{ matrix.mode }}-latency-${{ matrix.records }}
     needs: [build]
     # LastDB releases only the Apple silicon nightly (EdgeVector/lastdb #1985).
     runs-on: macos-15
-    timeout-minutes: 360
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -117,9 +62,15 @@ jobs:
         with:
           bun-version: '1.3.10'
       - run: bun install --frozen-lockfile
-      - name: Retain the source reader and daemon support code
+      # Fetch and verify the newest nightly and put `lastdb` on PATH. The nodes come from `lastdb dev up`.
+      - name: Fetch and verify the latest lastdb nightly
+        id: lastdb
+        uses: EdgeVector/.github/lastdb-node@4f80ca8c3d0af6da9403b8a8743d8eaa94de2267
+        with:
+          start: "false"
+      - name: Retain the earlier app source and the lastdb artifact check
         env:
-          LASTDB_REVISION: ${{ needs.build.outputs.oid }}
+          LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
         shell: bash
         run: |
           set -euo pipefail
@@ -134,30 +85,22 @@ jobs:
           done
           cd "$RUNNER_TEMP/brain-before"
           bun install --frozen-lockfile
-      - uses: actions/download-artifact@v4
-        with:
-          name: brain-native-binaries-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/brain-binaries/
-      - name: Verify the downloaded program checksums
-        run: |
-          cd "$RUNNER_TEMP/brain-binaries"
-          shasum -a 256 --check SHA256SUMS
-          chmod +x before after
       - name: Measure the actual app operations before and after
         env:
-          LASTDB_TAG: ${{ needs.build.outputs.tag }}
-          BEFORE_LASTDB_TAG: ${{ needs.build.outputs.before_tag }}
-          BEFORE_LASTDB_REVISION: ${{ needs.build.outputs.before_oid }}
-          LASTDB_REVISION: ${{ needs.build.outputs.oid }}
+          LASTDB_TAG: ${{ steps.lastdb.outputs.tag }}
+          LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
         run: |
           python3 scripts/brain_read_latency.py --mode '${{ matrix.mode }}' \
             --baseline "$RUNNER_TEMP/brain-before" --candidate "$GITHUB_WORKSPACE" \
             --app-baseline-revision "$APP_BEFORE" --app-revision "$APP_AFTER" \
-            --lastdb-source "$RUNNER_TEMP/lastdb-source" --binary "$RUNNER_TEMP/brain-binaries/after" \
-            --before-binary "$RUNNER_TEMP/brain-binaries/before" --before-revision "$BEFORE_LASTDB_REVISION" --before-tag "$BEFORE_LASTDB_TAG" \
             --revision "$LASTDB_REVISION" --lastdb-tag "$LASTDB_TAG" \
             --records '${{ matrix.records }}' --repeats '${{ matrix.repeats }}' --samples 5 \
             --body-bytes '${{ matrix.body_bytes }}' --output "$RUNNER_TEMP/brain-results"
+      - name: Stop and delete any node left behind
+        if: always()
+        run: |
+          lastdb dev --session before down --delete
+          lastdb dev --session after down --delete
       - name: Retain raw samples and source identities
         if: always()
         id: measurements

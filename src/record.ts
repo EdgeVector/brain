@@ -3,6 +3,7 @@
 import {
   type SnapshotSummary,
 } from "./index-payload.ts";
+import { isSchemaAbsent } from "@lastdb/app-sdk";
 import type { NodeClient, QueryRow } from "./client.ts";
 import {
   BrainError,
@@ -131,15 +132,8 @@ export function missingSchemaHashReadNote(
 export function isSchemaNotFoundReadError(err: unknown): boolean {
   if (!(err instanceof BrainError)) return false;
   if (err.code === "missing_schema_hash") return true;
-  if (err.code !== "node_http_404" && err.code !== "node_http_400") {
-    return false;
-  }
-  const msg = err.message.toLowerCase();
-  return (
-    msg.includes("schema not found") ||
-    msg.includes("not found as schema or view") ||
-    msg.includes("unknown schema")
-  );
+  // The node says `schema_absent` when no schema of that name is loaded on it.
+  return isSchemaAbsent({ code: err.code }) || isSchemaAbsent({ code: err.appApiCode });
 }
 
 // Deduped list of canonical schema hashes for the given record types. Used

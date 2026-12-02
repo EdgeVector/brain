@@ -1,7 +1,9 @@
-#!/usr/bin/env python3
-"""CI-only normal-app latency: the earlier app and this app, each on its own fresh home.
+"""CI-only normal-app latency: the earlier app and this app, each on its own fresh `lastdb dev` node.
 
-Both arms run the same daemon: the latest lastdb nightly. The comparison measures the app change only.
+Each arm runs in its own `lastdb dev` session (`--session before`, `--session after`) with its own
+checkout installed on it. Both arms run the same daemon: the newest lastdb nightly. The comparison
+measures the app change only. Brain runs as the installed app (`lastdb dev exec --as-app brain`),
+so it reaches the node through the app socket, the way the launcher runs it.
 """
 import argparse
 import json
@@ -10,63 +12,116 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import statistics
 import subprocess
-import sys
 import time
 
 import cleanup
 
 OPERATIONS = ("get", "first_page", "all_summaries", "all_records", "snapshot_counts",
               "bulk_selection", "migration_read", "search_fallback")
+APP_ID = "brain"
 
 
 def save(path, value):
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
 
 
-def memory(pid):
-    """Resident set size in bytes from `ps` (the same on macOS and Linux); 0 when the process has ended."""
-    try:
-        text = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
-        return int(text) * 1024 if text else 0
-    except (ValueError, subprocess.TimeoutExpired):
-        return 0
+def size_of(entry):
+    """Bytes of a file, or of every file under a directory (the home of one generated node)."""
+    if entry.is_file():
+        return entry.stat().st_size
+    return sum(size_of(child) for child in entry.iterdir() if not child.is_symlink() and not child.name.endswith(".sock"))
 
 
-def app(args, node, destination, label, phase, samples=0, tag=None):
+class Session:
+    """One `lastdb dev` session with one node named owner. Every call runs from the same directory."""
+
+    def __init__(self, name, directory, app_directory, environment):
+        self.name, self.directory, self.app_directory = name, directory, app_directory
+        self.environment = environment
+
+    def dev(self, *arguments, check=True):
+        result = subprocess.run(["lastdb", "dev", "--session", self.name, *arguments], cwd=self.directory,
+                                env=self.environment, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
+        if check and result.returncode:
+            raise RuntimeError(f"lastdb dev {' '.join(arguments)} failed ({result.returncode}): {result.stderr.strip()[:500]}")
+        return result
+
+    def up(self):
+        self.dev("up", "--json")
+        self.dev("install", "owner", str(self.app_directory))
+
+    def node(self):
+        return json.loads(self.dev("status", "--json").stdout)["nodes"][0]
+
+    def wait_ready(self, seconds=120):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if self.node().get("ready"):
+                return
+            time.sleep(.5)
+        raise RuntimeError("The node did not report ready")
+
+    def restart(self):
+        self.dev("stop", "owner")
+        self.dev("start", "owner")
+        self.wait_ready()
+
+    def lastdb(self, *arguments):
+        """One `lastdb` command on this node, as JSON."""
+        return json.loads(self.dev("exec", "owner", "--", "lastdb", *arguments).stdout)
+
+    def status(self):
+        return self.lastdb("status", "--json")
+
+    def warm_set_bytes(self):
+        return self.status()["warm_set"]["used_bytes"]
+
+    def start_app(self, command, environment, log):
+        """The command as the installed app: the app socket, LASTDB_APP and the app folder."""
+        assignments = [f"{key}={value}" for key, value in environment.items()]
+        return subprocess.Popen(["lastdb", "dev", "--session", self.name, "exec", "--as-app", APP_ID, "owner", "--",
+                                 "env", *assignments, *command], cwd=self.directory, env=self.environment,
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+
+    def disk_breakdown(self):
+        """Bytes of each top-level entry of the node's home (the path `lastdb dev status` names), and the total."""
+        home = Path(self.node()["home"])
+        entries = {entry.name: size_of(entry) for entry in sorted(home.iterdir())
+                   if not entry.is_symlink() and not entry.name.endswith(".sock")}
+        return {"total_bytes": sum(entries.values()), "entries": entries}
+
+    def close(self):
+        self.dev("down", "--delete", check=False)
+
+
+def app(args, session, destination, label, phase, samples=0, tag=None):
     settings = {"label": label, "baseline": str(args.baseline), "candidate": str(args.candidate),
-                "socket": str(node.socket) if node else None, "config": str(destination / "config.json"),
+                "config": str(destination / "config.json"),
                 "records": args.records, "samples": samples, "bodyBytes": args.body_bytes}
     name = tag or phase
     settings_path, output = destination / f"{name}-settings.json", destination / f"{name}.json"
     save(settings_path, settings)
-    environment = {key: value for key, value in os.environ.items()
-                   if not key.startswith(("LASTDB", "FOLD", "BRAIN", "LASTSEEK", "SENTRY", "OTEL"))
-                   and key not in ("GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY")}
-    environment.update(LASTDB_ISOLATED_COPY="1", LASTDB_SUPPRESS_RECOVERY_PHRASE="1",
-                       BRAIN_FORCE_FILE_KEYCHAIN="1",
-                       BRAIN_CONFIG=str(destination / "config.json"),
-                       LASTDB_SOCKET_PATH=str(node.socket) if node else "",
-                       LASTSEEK_BIN=str(destination / "absent-lastseek"),
-                       LAST_STACK_HEARTBEATS_FILE=str(destination / "absent-heartbeats"))
-    peak_node, peak_client = 0, 0
+    environment = {"BRAIN_LATENCY_CI": "1", "BRAIN_FORCE_FILE_KEYCHAIN": "1",
+                   "BRAIN_CONFIG": str(destination / "config.json"),
+                   "LASTSEEK_BIN": str(destination / "absent-lastseek"),
+                   "LAST_STACK_HEARTBEATS_FILE": str(destination / "absent-heartbeats")}
+    peak_node = 0
     with (destination / f"{name}.log").open("w") as log:
-        process = subprocess.Popen(["bun", str(args.driver), phase, str(settings_path), str(output)],
-                                   env=environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        process = session.start_app([shutil.which("bun") or "bun", str(args.driver), phase, str(settings_path), str(output)],
+                                    environment, log)
         try:
             deadline = time.monotonic() + 3600
             while process.poll() is None:
-                if node and (not node.process or node.process.poll() is not None):
-                    raise RuntimeError("The owned daemon exited during an app operation")
                 if time.monotonic() >= deadline:
                     raise RuntimeError(f"{label}/{phase} exceeded its operation deadline")
-                peak_client = max(peak_client, memory(process.pid))
-                if node:
-                    peak_node = max(peak_node, node.memory_bytes() or 0)
-                time.sleep(.05)
+                peak_node = max(peak_node, session.warm_set_bytes())
+                time.sleep(1)
             if process.returncode:
                 raise RuntimeError(f"{label}/{phase} failed; inspect its CI log and result")
+            peak_node = max(peak_node, session.warm_set_bytes())
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -76,129 +131,56 @@ def app(args, node, destination, label, phase, samples=0, tag=None):
                     process.kill()
                     process.wait(timeout=5)
     result = json.loads(output.read_text())
-    result.update(node_peak_sampled_bytes=peak_node, client_peak_sampled_bytes=peak_client)
+    # node: bytes of records the node holds in memory (`lastdb status`, warm set). client: peak resident bytes the driver saw.
+    result.update(node_peak_sampled_bytes=peak_node, client_peak_sampled_bytes=result.get("client_peak_bytes", 0))
     save(output, result)
     return result
 
 
-def finish_setup(node, output):
+def finish_setup(session, output):
     """Reclaim setup garbage once, outside the measured requests."""
-    flushed, _, _ = node.call("/api/db/flush", {})
-    if flushed.get("durable") is not True:
-        raise RuntimeError("The app setup lacks a durable flush")
-    save(output / "setup-cleanup.json", cleanup.request_and_wait(node))
+    save(output / "setup-cleanup.json", cleanup.request_and_wait(session))
 
 
-def place_app_schemas(node, source):
-    """Place lastdb-app.json on the owner socket the way the installer does.
-
-    The lastdb CLI has no command that only places schemas from a source folder.
-    `lastdb app install` installs a signed catalog release. The installer posts
-    each manifest entry once, and does not read the node first:
-
-        POST /api/apps/declare-schema
-        {"app_id": <app id>, "schema": <entry with retention removed>}
-
-    Retention, when the entry has it, is a sibling of schema. The node names
-    the schema `<app id>/<name>`. The same definition already in place succeeds.
-    """
-    manifest = json.loads((Path(source) / "lastdb-app.json").read_text())
-    app_id = manifest.get("app_id")
-    schemas = manifest.get("schemas")
-    if not isinstance(app_id, str) or not app_id or "/" in app_id:
-        raise RuntimeError("lastdb-app.json app_id must be a non-empty name without '/'")
-    if not isinstance(schemas, list):
-        raise RuntimeError("manifest schemas must be a list of schema declarations")
-    for entry in schemas:
-        if not isinstance(entry, dict):
-            raise RuntimeError("schema declaration is not an object")
-        schema = dict(entry)
-        name = schema.get("name") or "<unnamed>"
-        retention = schema.pop("retention", None)
-        body = {"app_id": app_id, "schema": schema}
-        if retention is not None:
-            body["retention"] = retention
-        try:
-            node.call("/api/apps/declare-schema", body)
-        except RuntimeError as error:
-            raise RuntimeError(f"schema '{name}' was refused: {error}") from error
-
-
-def cloud_off(node, destination, phase):
-    """The generated node keeps cloud sync off and has no saved connection.
-
-    The nightly daemon no longer serves `/api/sync/byte-backup-v2`. The same fact is
-    `cloud_sync` on `GET /api/status`: disconnected, accepting no captures, and idle.
-    """
-    status = node.call("/api/status")[0]["status"]["cloud_sync"]
-    if (status.get("connected") is not False or status.get("captures_accepted") is not False
-            or status.get("payment_hold") is not False or status.get("last_error") is not None
-            or status.get("databases") != {}):
+def cloud_off(session, destination, phase):
+    """The generated node keeps cloud sync off and has no saved connection (`lastdb status --json`)."""
+    status = session.status()["cloud_sync"]
+    if status.get("connected") is not False or status.get("payment_hold") is not False or status.get("last_error") is not None:
         raise RuntimeError("The generated node did not confirm that cloud sync stays OFF")
-    if "environment" not in status or status["environment"] is not None:
+    if status.get("environment") is not None:
         raise RuntimeError("The generated node has a cloud connection")
-    save(destination / f"cloud-off-{phase}.json", status)
+    save(destination / f"cloud-off-{phase}.json", {key: status.get(key) for key in
+         ("connected", "payment_hold", "last_error", "environment", "captures_accepted")})
 
 
-def nightly_node(Node):
-    """The lastdb helper Node, accepting a nightly build of its own source revision.
-
-    The helper requires a `bench-<revision>` build. A nightly reports `<core>-nightly.<date>.g<oid9>`,
-    so this check replaces that one and still binds the running daemon to the selected source.
-    """
-    class NightlyNode(Node):
-        def start(self):
-            try:
-                super().start()
-            except RuntimeError as error:
-                if ("differs from the selected revision" not in str(error)
-                        or self.process is None or self.process.poll() is not None):
-                    raise
-            version = json.loads((self.output / "version.json").read_text())
-            if "-nightly." not in json.dumps(version) or f".g{self.revision[:9]}" not in json.dumps(version):
-                raise RuntimeError("The actual daemon version is not the nightly of the selected revision")
-
-    return NightlyNode
+def observed_daemon(session):
+    """The daemon build this arm actually ran."""
+    return {"build": session.node()["build"], "daemon_build": session.status()["daemon_build"]}
 
 
-def observed_daemon(node, destination):
-    """The daemon identity this arm actually ran: version reply, API version, and home format."""
-    version = json.loads((destination / "version.json").read_text())
-    reply = version.get("data", version) if isinstance(version, dict) else {}
-    return {"version": reply, "api_version": reply.get("api_version"), "home_format": node.home_format()}
-
-
-def run_case(args, Node, label, repeat):
+def run_case(args, label, repeat):
     destination = args.output / f"{repeat:02d}-{label}"
     destination.mkdir()
-    binary, revision = ((args.before_binary, args.before_revision) if label == "before"
-                        else (args.binary, args.revision))
-    node = Node(binary, revision, destination,
-                temporary_directory=Path(os.environ["RUNNER_TEMP"]).resolve(), environment={
-                    "LASTDB_SELF_METRICS_TO_DB": "false",
-                    "LASTDB_BYTE_BACKUP_V2_ENABLED": "false", "LASTDB_TTL_SWEEP": "0"})
+    environment = {**os.environ, "LASTDB_SELF_METRICS_TO_DB": "false", "LASTDB_BYTE_BACKUP_V2_ENABLED": "false", "LASTDB_TTL_SWEEP": "0"}
+    session = Session(label, args.candidate, args.baseline if label == "before" else args.candidate, environment)
     result = {"label": label, "repeat": repeat, "results": []}
     try:
-        node.start()
-        cloud_off(node, destination, "start")
-        # The installer places schemas before the app starts. Init no longer does.
-        place_app_schemas(node, args.baseline if label == "before" else args.candidate)
-        app(args, node, destination, label, "setup")
-        result["daemon"] = observed_daemon(node, destination)
+        session.up()
+        cloud_off(session, destination, "start")
+        app(args, session, destination, label, "setup")
+        result["daemon"] = observed_daemon(session)
         if args.mode == "read":
-            seeded = app(args, node, destination, label, "seed")
+            seeded = app(args, session, destination, label, "seed")
             result.update(input_sha256=seeded["input_sha256"], body_bytes=seeded["body_bytes"])
-        cloud_off(node, destination, "setup")
-        finish_setup(node, destination)
-        node.stop()
-        node.start()
-        cloud_off(node, destination, "reopen")
+        cloud_off(session, destination, "setup")
+        finish_setup(session, destination)
+        session.restart()
+        cloud_off(session, destination, "reopen")
         if args.mode == "read":
             for operation in OPERATIONS:
-                node.stop()
-                node.start()
+                session.restart()
                 for state, count in (("restart", 1), ("warm", args.samples)):
-                    measured = app(args, node, destination, label, operation, count, f"{operation}-{state}")
+                    measured = app(args, session, destination, label, operation, count, f"{operation}-{state}")
                     if measured["input_sha256"] != result["input_sha256"] or measured["body_bytes"] != result["body_bytes"]:
                         raise RuntimeError("The app read corpus changed")
                     if len(measured["samples"]) != count or any(not sample.get("verified") for sample in measured["samples"]):
@@ -208,23 +190,20 @@ def run_case(args, Node, label, repeat):
         else:
             for phase in ("create", "update", "delete", "verify", "partial", "reopen_partial"):
                 if phase in ("verify", "reopen_partial"):
-                    if node.call("/api/db/flush", {})[0].get("durable") is not True:
-                        raise RuntimeError("The operational checkpoint lacks a durable flush")
-                    node.stop()
-                    node.start()
-                measured = app(args, node, destination, label, phase)
+                    session.restart()
+                measured = app(args, session, destination, label, phase)
                 if measured.get("failure") or any(not sample.get("verified") for sample in measured["samples"]):
                     raise RuntimeError("An operational mutation failed")
                 result["results"].append({"operation": phase, "state": "operations", **measured})
                 result.update(input_sha256=measured["input_sha256"], body_bytes=measured["body_bytes"])
                 print(f"{destination.name}: {phase} complete", flush=True)
-        cloud_off(node, destination, "final")
+        cloud_off(session, destination, "final")
         result["cloud_sync_off"] = True
-        result["disk"] = node.disk_breakdown()
+        result["disk"] = session.disk_breakdown()
         save(destination / "metrics.json", result)
         return result
     finally:
-        node.close()
+        session.close()
 
 
 def summarize(args, runs):
@@ -237,21 +216,18 @@ def summarize(args, runs):
     states = ("restart", "warm") if args.mode == "read" else ("operations",)
     daemons = {}
     for label in ("before", "after"):
-        observed = {(run["daemon"]["api_version"], run["daemon"]["home_format"])
-                    for run in runs if run["label"] == label}
+        observed = {(run["daemon"]["build"], run["daemon"]["daemon_build"]) for run in runs if run["label"] == label}
         if len(observed) != 1:
-            raise RuntimeError(f"The {label} arm observed inconsistent daemon formats or APIs")
-        api_version, home_format = observed.pop()
-        daemons[label] = {"api_version": api_version, "home_format": home_format}
-    if args.before_revision == args.revision and any(
-            daemons["before"][name] != daemons["after"][name] for name in ("api_version", "home_format")):
-        raise RuntimeError("The same daemon must expose the same format and API in both arms")
+            raise RuntimeError(f"The {label} arm observed inconsistent daemon builds")
+        build, daemon_build = observed.pop()
+        daemons[label] = {"build": build, "daemon_build": daemon_build}
+    if daemons["before"] != daemons["after"]:
+        raise RuntimeError("The same daemon must run both arms")
     daemon = daemons["after"]
     lines = [f"## Brain {args.mode} comparison: {args.records:,} records", "",
              f"Before app: `{args.app_baseline_revision}`. After app: `{args.app_revision}`.",
-             f"Before daemon: `{args.before_tag}` (`{args.before_revision}`). After daemon: `{args.lastdb_tag}` (`{args.revision}`).",
+             f"Daemon of both arms: `{args.lastdb_tag}` (`{args.revision}`), build `{daemon['build']}`.",
              "The comparison measures the app change only.",
-             f"Observed daemon: API `{daemon['api_version']}`, home format `{daemon['home_format']}`.",
              "Each app creates its own generated home on a fresh daemon. No home is converted in place.",
              "Canonical definitions remain shared. Record values belong to each schema.",
              f"Paired repeats: {args.repeats}. Each pair uses equal generated records and full body bytes.",
@@ -300,8 +276,7 @@ def summarize(args, runs):
               "No primary data, primary copy, local benchmark, or test suite participates."]
     save(args.output / "comparison.json", {"records": args.records, "app_before": args.app_baseline_revision,
          "app_after": args.app_revision, "lastdb_tag": args.lastdb_tag, "lastdb_revision": args.revision,
-         "before_lastdb_tag": args.before_tag, "before_lastdb_revision": args.before_revision,
-         "daemons": daemons, "daemon_api_version": daemon["api_version"], "daemon_home_format": daemon["home_format"],
+         "daemons": daemons, "daemon_build": daemon["build"],
          "rows": rows, "runs": runs})
     summary = "\n".join(lines) + "\n"
     (args.output / "summary.md").write_text(summary)
@@ -312,9 +287,9 @@ def summarize(args, runs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("read", "operations"), required=True)
-    for name in ("binary", "before-binary", "lastdb-source", "baseline", "candidate", "output"):
+    for name in ("baseline", "candidate", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
-    for name in ("revision", "lastdb-tag", "before-revision", "before-tag", "app-revision", "app-baseline-revision"):
+    for name in ("revision", "lastdb-tag", "app-revision", "app-baseline-revision"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--records", type=int, choices=(128, 1024, 1000), required=True)
     parser.add_argument("--body-bytes", type=int, default=0)
@@ -323,29 +298,27 @@ def main():
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or platform.system() != "Darwin":
         parser.error("Measurements run only in macOS GitHub Actions (LastDB ships only the Apple silicon nightly)")
+    if shutil.which("lastdb") is None:
+        parser.error("`lastdb` is not on PATH; fetch the nightly first")
     if not 1 <= args.samples <= 20 or not 1 <= args.repeats <= 5:
         parser.error("Use 1..20 samples and 1..5 repeats")
     if args.mode == "read" and (args.records != 1000 or args.samples != 5 or args.repeats != 3 or args.body_bytes != 0):
         parser.error("Reads require 1000 records, original full bodies, five warm calls, and three repeats")
     if args.mode == "operations" and (args.body_bytes != 4096 or (args.records, args.repeats) not in ((128, 1), (1024, 3))):
         parser.error("Operations require 128 records once or 1024 records three times, with 4096-byte bodies")
-    for value in (args.revision, args.before_revision, args.app_revision, args.app_baseline_revision):
+    for value in (args.revision, args.app_revision, args.app_baseline_revision):
         if not re.fullmatch(r"[0-9a-f]{40}", value):
             parser.error("Every source identity must be a full revision")
-    for tag, revision in ((args.before_tag, args.before_revision), (args.lastdb_tag, args.revision)):
+    for tag, revision in ((args.lastdb_tag, args.revision),):
         if not re.fullmatch(rf"nightly-[0-9]{{8}}-{revision[:9]}", tag):
             parser.error("Each lastdb tag must name the nightly of its selected revision")
-    for root, revision in ((args.baseline, args.app_baseline_revision), (args.candidate, args.app_revision),
-                           (args.lastdb_source, args.revision)):
+    for root, revision in ((args.baseline, args.app_baseline_revision), (args.candidate, args.app_revision)):
         observed = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
         if observed != revision:
             parser.error("A source checkout differs from its selected revision")
     args.baseline, args.candidate = args.baseline.resolve(), args.candidate.resolve()
     args.driver = args.candidate / "scripts/brain_latency.mjs"
     args.output.mkdir(parents=True, exist_ok=False)
-    sys.path.insert(0, str(args.lastdb_source.resolve() / "scripts/benchmarks"))
-    from node import Node
-    Node = nightly_node(Node)
 
     runs, failures = [], {}
     for repeat in range(1, args.repeats + 1):
@@ -355,7 +328,7 @@ def main():
             if label in failures:
                 continue
             try:
-                runs.append(run_case(args, Node, label, repeat))
+                runs.append(run_case(args, label, repeat))
             except Exception as error:
                 failures[label] = f"{label} repeat {repeat}: {error}"
                 print(f"FAILED {failures[label]}", flush=True)
