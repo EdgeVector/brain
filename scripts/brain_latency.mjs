@@ -226,30 +226,23 @@ function checkRecords(items, expected, selectedFields, allowed) {
   }
 }
 
-async function primaryRows(_node, cfg, numbers) {
-  const rows = new Map();
-  const reads = numbers.map((number) => {
-    const item = input(number);
-    return { schema: cfg.schemaHashes[item.type], key: { hash: item.record.slug, range: null } };
-  });
-  // One SDK read list, at most 64 keys. A missing key is an empty page.
-  // The stored record is compared under `fields`, the same names as before.
-  const { connect } = await import("@lastdb/app-sdk");
-  const db = await connect({ appId: "brain", requireApiVersion: 0 });
-  for (let offset = 0; offset < reads.length; offset += 64) {
-    const chunk = reads.slice(offset, offset + 64);
-    const results = await db.read(chunk);
-    require(results.length === chunk.length, "The primary batch reply is incomplete");
-    for (const page of results) {
-      require(page && !("error" in page) && page.next_cursor == null
-        && Array.isArray(page.records) && page.records.length <= 1,
-        "The primary batch contains an incomplete page");
-      const stored = page.records[0];
-      if (!stored) continue;
-      const slug = stored.record?.slug;
-      require(typeof slug === "string" && !rows.has(slug) && stored.key?.hash === slug,
-        "The primary read repeats or changes an identity");
-      rows.set(slug, { fields: stored.record, key: stored.key });
+async function primaryRows(node, cfg, numbers) {
+  // The stored records of the selected numbers, read by key through the app's own client, grouped by schema.
+  // A missing key is absent from the answer. Field names are the app's (slug, title, body, ...).
+  const rows = new Map(), bySchema = new Map();
+  for (const number of numbers) {
+    const item = input(number), schemaHash = cfg.schemaHashes[item.type];
+    if (!bySchema.has(schemaHash)) bySchema.set(schemaHash, []);
+    bySchema.get(schemaHash).push(item.record.slug);
+  }
+  for (const [schemaHash, slugs] of bySchema) {
+    for (let offset = 0; offset < slugs.length; offset += 64) {
+      const hits = await node.queryByKeys({ schemaHash, fields, keys: slugs.slice(offset, offset + 64).map((hash) => ({ hash })) });
+      for (const row of hits) {
+        const slug = row.key?.hash;
+        require(typeof slug === "string" && !rows.has(slug), "The primary read repeats or changes an identity");
+        rows.set(slug, { fields: row.fields, key: row.key });
+      }
     }
   }
   return rows;
