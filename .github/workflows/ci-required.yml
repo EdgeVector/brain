@@ -4,7 +4,8 @@ name: ci-required
 # Brain: decision-2026-09-29-retire-lastgit-all-repos-to-github.
 # `check` runs .lastgit/ci.sh (shell syntax, frozen install, typecheck). CI runs
 # no tests; the tests were deleted on 2026-10-09. `node-proof` runs the app on a
-# real node started by `lastdb dev`. The final job `ci-required` is the
+# real node started by `lastdb dev`, with the published SDK from the candidate lockfile.
+# The final job `ci-required` is the
 # protected status name. Keep the job name verbatim.
 
 on:
@@ -59,12 +60,11 @@ jobs:
           git clone --quiet --no-hardlinks "$PWD" "$RUNNER_TEMP/registry-source"
           lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh prepare "$RUNNER_TEMP/registry-source"
           lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh probe "$RUNNER_TEMP/registry-source"
-      - name: Install dependencies and typecheck
+      - name: Write, reopen, page and search with the prepared registry checkout
         run: |
-          bash scripts/bun-install-frozen.sh
-          bun run typecheck
-      - name: Write, read, page and search through the app's commands
-        run: lastdb dev exec --as-app brain owner -- bash scripts/check-on-node.sh
+          set -euo pipefail
+          test "$(git -C "$RUNNER_TEMP/registry-source" rev-parse HEAD)" = "$(git rev-parse HEAD)"
+          lastdb dev exec --as-app brain owner -- bash "$RUNNER_TEMP/registry-source/scripts/check-on-node.sh"
       - name: Stop the node and delete its session
         if: always()
         run: lastdb dev down --delete
