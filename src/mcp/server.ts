@@ -704,7 +704,6 @@ async function defaultAutoGrant(cfg: Config): Promise<boolean> {
     const result = await establishConsentInline({
       nodeUrl: cfg.nodeUrl,
       userHash: cfg.userHash,
-      ...(cfg.nodeSocketPath ? { socketPath: cfg.nodeSocketPath } : {}),
       nonInteractiveGrant: true,
       // Swallow the inline grant's human-oriented progress lines — the MCP
       // channel surfaces only the tool result, and a failed grant falls

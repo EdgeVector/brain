@@ -22,9 +22,6 @@ export type WriteNodeClientOptions = {
   baseUrl: string;
   userHash: string;
   verbose?: Verbose;
-  // Override the node's Unix socket for local requests. Forwarded to `newNodeClient`.
-  // Unset → the default `${LASTDB_HOME ?? ~/.lastdb}/data/folddb.sock`.
-  socketPath?: string;
   // Override the keychain store.
   store?: CapabilityStore;
   appId?: string;
@@ -85,7 +82,6 @@ function plainNodeClient(opts: WriteNodeClientOptions): WriteNodeClient {
     schemaFieldAliases: opts.schemaFieldAliases,
   };
   if (opts.verbose !== undefined) plainOpts.verbose = opts.verbose;
-  if (opts.socketPath !== undefined) plainOpts.socketPath = opts.socketPath;
   const plain = newNodeClient(plainOpts);
   // The capability handle stays so callers keep it. The data path does not
   // acquire consent: the app id on the app socket authorizes writes.
@@ -159,7 +155,6 @@ export function newWriteClientFromCfg(
     schemaFieldAliases:cfg.schemaFieldAliases,
   };
   if (verbose !== undefined) opts.verbose = verbose;
-  if (cfg.nodeSocketPath !== undefined) opts.socketPath = cfg.nodeSocketPath;
   return newWriteNodeClient(opts);
 }
 
@@ -177,6 +172,5 @@ export function newSearchClientFromCfg(
     schemaFieldAliases:cfg.schemaFieldAliases,
   };
   if (verbose !== undefined) opts.verbose = verbose;
-  if (cfg.nodeSocketPath !== undefined) opts.socketPath = cfg.nodeSocketPath;
   return newSearchNodeClient(opts);
 }

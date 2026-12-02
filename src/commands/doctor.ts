@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 // `brain doctor` — live health check for the local brain setup.
 //
 // Contract:
@@ -10,7 +9,6 @@ import { existsSync } from "node:fs";
 // - Opt-in probes live behind `--freshness`, `--write`, and `--mcp`.
 
 import {
-  defaultFolddbSocketPath,
   BrainError,
   isNodeReachableButErroring,
   newNodeClient,
@@ -21,6 +19,7 @@ import {
   type Verbose,
 } from "../client.ts";
 import { tryReadConfig } from "../config.ts";
+import { discoveredSocketPathOrUndefined } from "../node-socket.ts";
 import { resolvePrintSink } from "../format.ts";
 import {
   runEmbeddingProbe,
@@ -77,7 +76,6 @@ export type DoctorOptions = {
     baseUrl: string;
     userHash: string;
     verbose?: Verbose;
-    socketPath?: string;
     schemaFieldAliases?: import("../field-alias-transport.ts").FieldAliasProfiles;
   }) => NodeClient;
   // For testing: inject the search plane. Without this seam the
@@ -179,7 +177,8 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
     });
     return finalize(checks, print, opts.json);
   }
-  const nodeSocketPath = defaultFolddbSocketPath(cfg.nodeSocketPath);
+  // The socket the SDK finds; unset when the SDK finds none.
+  const nodeSocketPath = await discoveredSocketPathOrUndefined();
   const cfgIssues = validateConfigShape(cfg);
   if (cfgIssues.length > 0) {
     checks.push({
@@ -201,7 +200,6 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
     baseUrl: cfg.nodeUrl,
     userHash: cfg.userHash,
     verbose,
-    socketPath: nodeSocketPath,
     schemaFieldAliases:cfg.schemaFieldAliases,
     // doctor describes an old node instead of refusing to look at it.
     skipApiVersionGate: true,
@@ -465,14 +463,13 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
   return finalize(checks, print, opts.json);
 }
 
-// The node serves every route (data, owner, and control) on its one owner
-// socket, `<home>/data/folddb.sock`. Name that socket when it exists.
-function nodeReachabilityTransportDetail(nodeUrl: string, socketPath: string): string {
-  return existsSync(socketPath) ? `unix:${socketPath}` : nodeUrl;
+// The node serves every route on the one socket the SDK finds. Name that socket when it exists.
+function nodeReachabilityTransportDetail(nodeUrl: string, socketPath: string | undefined): string {
+  return socketPath !== undefined ? `unix:${socketPath}` : nodeUrl;
 }
 
-function doctorNodeConfigDetail(nodeUrl: string, socketPath: string): string {
-  return existsSync(socketPath) ? `node=unix:${socketPath}` : `nodeUrl=${nodeUrl}`;
+function doctorNodeConfigDetail(nodeUrl: string, socketPath: string | undefined): string {
+  return socketPath !== undefined ? `node=unix:${socketPath}` : `nodeUrl=${nodeUrl}`;
 }
 
 // client.ts appends "— run `brain doctor` for a full diagnosis" to every

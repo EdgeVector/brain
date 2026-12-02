@@ -47,7 +47,7 @@ def app(args, node, destination, label, phase, samples=0, tag=None):
     environment.update(LASTDB_ISOLATED_COPY="1", LASTDB_SUPPRESS_RECOVERY_PHRASE="1",
                        BRAIN_FORCE_FILE_KEYCHAIN="1",
                        BRAIN_CONFIG=str(destination / "config.json"),
-                       BRAIN_FOLDDB_SOCKET=str(node.socket) if node else "",
+                       LASTDB_SOCKET_PATH=str(node.socket) if node else "",
                        LASTSEEK_BIN=str(destination / "absent-lastseek"),
                        LAST_STACK_HEARTBEATS_FILE=str(destination / "absent-heartbeats"))
     peak_node, peak_client = 0, 0

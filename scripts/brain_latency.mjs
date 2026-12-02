@@ -38,14 +38,14 @@ let verification;
 
 async function client(root, cfg) {
   const { newNodeClient } = await load(root, "client");
-  return newNodeClient({ baseUrl: "http://127.0.0.1", userHash: cfg?.userHash ?? "", socketPath: settings.socket,
+  return newNodeClient({ baseUrl: "http://127.0.0.1", userHash: cfg?.userHash ?? "",
     schemaFieldAliases: cfg?.schemaFieldAliases, timeoutMs: 120000 });
 }
 
 // Both arms use normal app initialization, each with its own app source.
 async function setup() {
   const { runInit } = await load(source, "commands/init");
-  const result = await runInit({ configPath: settings.config, nodeUrl: "http://127.0.0.1", nodeSocketPath: settings.socket,
+  const result = await runInit({ configPath: settings.config, nodeUrl: "http://127.0.0.1",
     bootstrapName: "CI Brain named-key operations", print: quiet });
   require(result.config.storageModel === "multi-key-v1", "Normal init did not select named keys");
 }

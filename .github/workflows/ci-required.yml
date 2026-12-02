@@ -3,8 +3,9 @@ name: ci-required
 # Gate of record for EdgeVector/brain is GitHub (2026-09-30).
 # Brain: decision-2026-09-29-retire-lastgit-all-repos-to-github.
 # `check` runs .lastgit/ci.sh (shell syntax, frozen install, typecheck). CI runs
-# no tests; the tests were deleted on 2026-10-09. The final job `ci-required`
-# is the protected status name. Keep the job name verbatim.
+# no tests; the tests were deleted on 2026-10-09. `node-proof` runs the app on a
+# real node started by `lastdb dev`. The final job `ci-required` is the
+# protected status name. Keep the job name verbatim.
 
 on:
   pull_request:
@@ -32,13 +33,62 @@ jobs:
       - name: ci.sh (syntax, install, typecheck)
         run: bash .lastgit/ci.sh
 
+  node-proof:
+    name: node-proof
+    # LastDB ships only an Apple silicon build, so the node runs on macos-15.
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.10"
+      # Fetch and verify the newest nightly and put `lastdb` on PATH. The node comes from `lastdb dev up`.
+      - uses: EdgeVector/.github/lastdb-node@4f80ca8c3d0af6da9403b8a8743d8eaa94de2267
+        with:
+          start: "false"
+      - name: Start a node with lastdb dev
+        run: lastdb dev up --json
+      - name: Install the app from this checkout on the node
+        run: lastdb dev install owner "$PWD"
+      - name: Registry install steps in a clean checkout (prepare, then probe)
+        # The registry builds the app from a clean source tree: it runs install.prepare, then install.probe.
+        # This runs the same steps from the manifest, as written, with the installer's environment.
+        # It runs before any other bun install, so bun's cache is cold.
+        run: |
+          git clone --quiet --no-hardlinks "$PWD" "$RUNNER_TEMP/registry-source"
+          lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh prepare "$RUNNER_TEMP/registry-source"
+          lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh probe "$RUNNER_TEMP/registry-source"
+      - name: Install dependencies and typecheck
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+      - name: Write, read, page and search through the app's commands
+        run: lastdb dev exec --as-app brain owner -- bash scripts/check-on-node.sh
+      - name: Stop the node and delete its session
+        if: always()
+        run: lastdb dev down --delete
+
+  app-ci-rules:
+    name: app-ci-rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      # Warnings only until the latency workflow moves to `lastdb dev` (a later change makes it an error).
+      - uses: EdgeVector/.github/app-ci-rules@9b01d69243aa1dabd02bef12f141fc8230a5a693
+
   ci-required:
     name: ci-required
     if: ${{ always() }}
-    needs: [check]
+    needs: [check, node-proof, app-ci-rules]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every needed job to succeed
+        env:
+          CHECK_RESULT: ${{ needs.check.result }}
+          NODE_RESULT: ${{ needs.node-proof.result }}
+          RULES_RESULT: ${{ needs.app-ci-rules.result }}
         run: |
-          echo "check=${{ needs.check.result }}"
-          test "${{ needs.check.result }}" = "success"
+          echo "check=$CHECK_RESULT node-proof=$NODE_RESULT app-ci-rules=$RULES_RESULT"
+          test "$CHECK_RESULT" = success && test "$NODE_RESULT" = success && test "$RULES_RESULT" = success

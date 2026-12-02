@@ -1,6 +1,7 @@
 import { canonicalProfilesForHashes } from "./canonical-vocabulary.ts";
 import { coordinateId, expectationMatches, toAppMutation, type RecordPreimage } from "./complete-record.ts";
 import { ownedSchemas, viaName } from "./multi-key.ts";
+import { discoverSocketPath, NodeSocketMissingError } from "./node-socket.ts";
 import { QUERY_PAGE_SIZE, queryPageSize } from "./query-page-size.ts";
 import { RECORD_BUDGET_BYTES, RECORD_CAP_BYTES, recordBudgetMessage, recordBytes } from "./record-cap.ts";
 export { QUERY_PAGE_SIZE };
@@ -16,10 +17,11 @@ import { encodeFieldRequest, decodeFieldReply, fieldAliasTransport, type FieldAl
 // socket. Schema declaration, identity, version, and consent are not called.
 
 import { cpus, homedir, loadavg } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 
 import {
   AppApiError,
+  isKeyFilling,
   LastDbClient,
   NodeTooOldError,
   PermissionDeniedError,
@@ -49,46 +51,6 @@ const noopVerbose: Verbose = () => {};
 // without a circular dependency.
 export const APP_CAPABILITY_HEADER = "X-App-Capability";
 export const CAPABILITY_TS_HEADER = "X-Capability-Ts";
-
-// Filename of the node's one owner Unix-domain socket. Brain sends every node
-// route to `<home>/data/folddb.sock`; it never names or derives a second socket.
-const SOCKET_FILE_NAME = "folddb.sock";
-
-// Resolve the running node's data home (the dir holding `port` and `data/`).
-// It matches the node's own resolver: `LASTDB_HOME` when it is set, else
-// `~/.lastdb`.
-//
-// Keep the socket path, port breadcrumb and setup hints on the same home.
-export function resolveNodeHome(): string {
-  const lastdbEnv = process.env.LASTDB_HOME;
-  if (lastdbEnv && lastdbEnv.length > 0) return lastdbEnv;
-  // The default derives from the guarded home base so a broken HOME fails loud
-  // rather than resolving to a relative `undefined/.lastdb`.
-  return join(brainHomeBase(), ".lastdb");
-}
-
-// Build the `onboarding_already_complete` (HTTP 410) recovery hint's "start
-// fresh" command so it points at the dev's REAL node home (`<home>/config/`).
-// Exported so it is directly reachable from the 410 path.
-export function onboardingResetConfigDir(): string {
-  return `${join(resolveNodeHome(), "config")}/`;
-}
-
-// Resolve the node's UDS control-socket path. Mirrors the CLI: the socket lives
-// at `<home>/data/folddb.sock`, where `<home>` is `resolveNodeHome()`. An
-// explicit override (config field / BRAIN_FOLDDB_SOCKET env) wins for
-// ephemeral / non-default nodes.
-export function defaultFolddbSocketPath(override?: string): string {
-  // The restricted launcher sets LASTDB_SOCKET_PATH to the app socket.
-  // A developer override (BRAIN_FOLDDB_SOCKET, then config) still wins
-  // after that. The owner socket is the fallback when neither is set.
-  const appSocket = process.env.LASTDB_SOCKET_PATH;
-  if (appSocket && appSocket.length > 0) return appSocket;
-  const envOverride = process.env.BRAIN_FOLDDB_SOCKET;
-  if (envOverride && envOverride.length > 0) return envOverride;
-  if (override && override.length > 0) return override;
-  return join(resolveNodeHome(), "data", SOCKET_FILE_NAME);
-}
 
 export type NativeIndexHit = {
   schema_name: string;
@@ -697,8 +659,6 @@ export function newNodeClient(opts: {
   capability?: CapabilityProvider;
   // The canonical app id the SDK client acts as. Defaults to "brain".
   appId?: string;
-  // Unix socket. LASTDB_SOCKET_PATH wins, then BRAIN_FOLDDB_SOCKET, then this.
-  socketPath?: string;
   // Kept so existing callers still typecheck. Brain does not call /api/version.
   skipApiVersionGate?: boolean;
 }): NodeClient {
@@ -710,14 +670,12 @@ export function newNodeClient(opts: {
   const verbose = opts.verbose ?? noopVerbose;
   const userHash = opts.userHash;
   const appId = opts.appId ?? "brain";
-  const socketPath = defaultFolddbSocketPath(opts.socketPath);
   void opts.capability;
   void opts.skipApiVersionGate;
 
   const sdkTransport = fieldAliasTransport(fetchTransport(
     url,
     { "X-LastDB-Client": "brain" },
-    socketPath,
   ), fieldProfiles);
   const sdk = new LastDbClient(appId, sdkTransport);
   const recordSchemas = new Map(ownedSchemas().flatMap(({ schema }) => [
@@ -754,9 +712,9 @@ export function newNodeClient(opts: {
           results = await sdk.read(chunk);
         } catch (err) {
           if (attempt < ALTERNATE_KEY_FILLING_ATTEMPTS && isKeyFilling(err)) continue;
-          throw mapSdkDataError(err, url, "POST", "/v1/read", socketPath);
+          throw mapSdkDataError(err, url, "POST", "/v1/read");
         }
-        if (attempt < ALTERNATE_KEY_FILLING_ATTEMPTS && results.some((result) => isKeyFilling(appReadError(result)))) continue;
+        if (attempt < ALTERNATE_KEY_FILLING_ATTEMPTS && results.some((result) => isKeyFilling(result))) continue;
         break;
       }
       if (results.length !== chunk.length) {
@@ -775,10 +733,17 @@ export function newNodeClient(opts: {
     try {
       verbose(`→ NODE POST /v1/write count=${mutations.length}`);
       const written = await sdk.write(mutations);
+      if (written.status !== "applied") {
+        // A node whose key may only propose answers `pending`: no record has changed.
+        throw new BrainError({
+          code: "record_write_pending",
+          message: "LastDB took the write as a proposal; the record has not changed yet.",
+        });
+      }
       verbose(`← NODE POST /v1/write written=${written.written}`);
       return written;
     } catch (err) {
-      throw mapSdkDataError(err, url, "POST", "/v1/write", socketPath);
+      throw mapSdkDataError(err, url, "POST", "/v1/write");
     }
   };
 
@@ -1138,12 +1103,12 @@ export function newNodeClient(opts: {
         ? [{ query, k: 50 }]
         : schemaTargets.map((target) => ({ query, k: 50, target }));
       const hits: LocalSearchHit[] = [];
-      for (const body of bodies) hits.push(...await postSearch(sdkTransport, url, socketPath, body));
+      for (const body of bodies) hits.push(...await postSearch(sdkTransport, url, body));
       return sdkSearchHitsToNative(hits, searchOpts, query, schemaTargets);
     },
     async rawCall(method, path, body) {
       const { res, readBody } = await callNodeRaw(
-        url, path, method, encodeFieldRequest(path, body, fieldProfiles), verbose, undefined, socketPath,
+        url, path, method, encodeFieldRequest(path, body, fieldProfiles), verbose,
       );
       const text = await readBody({ asText: true });
       const original = parseJsonSafe(text);
@@ -1281,13 +1246,6 @@ function recentRead(wire: string): ReadItem {
 
 // The node waits up to 10 seconds for a fill, so a few attempts cover a long one.
 const ALTERNATE_KEY_FILLING_ATTEMPTS = 12;
-
-function isKeyFilling(problem: unknown): boolean {
-  const text = problem instanceof Error ? problem.message
-    : problem && typeof problem === "object" && "message" in problem ? String((problem as { message: unknown }).message)
-    : "";
-  return text.includes("alternate key filling");
-}
 
 function textCursor(value: string | null | undefined): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
@@ -1557,14 +1515,13 @@ function parseSearchHits(body: unknown): LocalSearchHit[] {
 async function postSearch(
   transport: SdkTransport,
   baseUrl: string,
-  socketPath: string,
   body: unknown,
 ): Promise<LocalSearchHit[]> {
   let response: { status: number; body: unknown };
   try {
     response = await transport.send("POST", "/api/app/search", { body });
   } catch (err) {
-    throw mapSdkDataError(err, baseUrl, "POST", "/api/app/search", socketPath);
+    throw mapSdkDataError(err, baseUrl, "POST", "/api/app/search");
   }
   if (response.status !== 200) throw mapNodeError(response.status, response.body, "/api/app/search");
   return parseSearchHits(response.body);
@@ -1636,7 +1593,6 @@ export function newReadClientFromCfg(cfg: Config, verbose?: Verbose): NodeClient
     schemaFieldAliases:cfg.schemaFieldAliases,
   };
   if (verbose !== undefined) opts.verbose = verbose;
-  if (cfg.nodeSocketPath !== undefined) opts.socketPath = cfg.nodeSocketPath;
   return newNodeClient(opts);
 }
 
@@ -1691,7 +1647,6 @@ async function callNodeRaw(
   body: unknown,
   verbose: Verbose,
   extraHeaders?: Record<string, string>,
-  socketPath?: string,
 ): Promise<BoundedResponse> {
   return verboseFetch({
     baseUrl,
@@ -1705,7 +1660,6 @@ async function callNodeRaw(
       "X-LastDB-Client": "brain",
       ...(extraHeaders ?? {}),
     },
-    socketPath,
   });
 }
 
@@ -1732,28 +1686,13 @@ function pathOnly(path: string): string {
   return end === -1 ? path : path.slice(0, end);
 }
 
-// A local node has one owner socket, `<home>/data/folddb.sock`. Every node
-// route (data, owner, and control) goes to it.
-type NodeSocketSelection = {
-  socketPath: string;
-};
-
+// Every node route goes to the one socket the SDK finds (see node-socket.ts).
 type ConnectionErrorContext = {
+  /** The socket path the SDK found; unset when it found none. */
   socketPath?: string;
-  routeSocket?: NodeSocketSelection | null;
   socketCause?: unknown;
   phase?: "fetch" | "body";
 };
-
-// Node routes use the owner socket whenever a path is set, including when the
-// socket file is absent. A down node fails the connect and the caller maps that
-// to a node-not-running error.
-export function localNodeRouteSocket(
-  socketPath?: string,
-): NodeSocketSelection | null {
-  if (!socketPath) return null;
-  return { socketPath };
-}
 
 type BoundedFetchFailureContext = ConnectionErrorContext;
 
@@ -1794,22 +1733,23 @@ async function boundedNodeFetch(opts: {
   body?: string;
   verbose?: Verbose;
   headers: Record<string, string>;
-  socketPath?: string;
   timeoutMs: number;
-  routeSocket?: NodeSocketSelection | null;
 }): Promise<BoundedFetchResult> {
-  const tcpUrl = `${opts.baseUrl}${opts.path}`;
   const headers = { ...opts.headers };
   const bodyBytes = Buffer.byteLength(opts.body ?? "");
-  const localRouteSocket =
-    opts.routeSocket !== undefined
-      ? opts.routeSocket
-      : localNodeRouteSocket(opts.socketPath);
-  const preflightTarget = localRouteSocket
-    ? `${opts.path} [unix:${localRouteSocket.socketPath}]`
-    : tcpUrl;
+  const failureCtx: BoundedFetchFailureContext = {};
+  // The SDK finds the socket. No socket there is a node that is not running.
+  let socketPath: string;
+  try {
+    socketPath = await discoverSocketPath();
+  } catch (err) {
+    failureCtx.socketCause = err;
+    failureCtx.phase = "fetch";
+    throw new BoundedFetchFailure(err, failureCtx);
+  }
+  failureCtx.socketPath = socketPath;
   opts.verbose?.(
-    `→ NODE ${opts.method} ${preflightTarget}` +
+    `→ NODE ${opts.method} ${opts.path} [unix:${socketPath}]` +
       (opts.body !== undefined ? ` bodyBytes=${bodyBytes}` : ""),
   );
 
@@ -1821,9 +1761,9 @@ async function boundedNodeFetch(opts: {
     controller.abort(new DOMException("deadline exceeded", "TimeoutError"));
   }, opts.timeoutMs);
 
-  const attempt = async (socket: NodeSocketSelection | null): Promise<Response> => {
-    const url = socket ? `http://localhost${opts.path}` : tcpUrl;
-    const transport = socket ? `unix:${socket.socketPath}` : "tcp";
+  const attempt = async (): Promise<Response> => {
+    const url = `http://localhost${opts.path}`;
+    const transport = `unix:${socketPath}`;
     opts.verbose?.(
       `→ NODE ${opts.method} ${url} [${transport}]` +
         (opts.body !== undefined ? ` bodyBytes=${bodyBytes}` : ""),
@@ -1833,44 +1773,32 @@ async function boundedNodeFetch(opts: {
       headers,
       body: opts.body,
       signal: controller.signal,
+      unix: socketPath,
     };
-    if (socket) init.unix = socket.socketPath;
     const r = await fetch(url, init);
     opts.verbose?.(`← NODE ${opts.method} ${url} [${transport}] status=${r.status}`);
     return r;
   };
 
   let res: Response;
-  const failureCtx: BoundedFetchFailureContext = {
-    socketPath: opts.socketPath,
-    routeSocket: localRouteSocket,
-  };
   // Slow-call accounting covers the same span as the deadline: send through
   // body fully read, failures included — a timed-out fetch still spent the
   // wall clock it is charged for.
   const slowCallStart = beginFetch();
   try {
-    if (localRouteSocket) {
-      // Loopback node URL: socket-only, never the retired TCP port.
-      try {
-        res = await attempt(localRouteSocket);
-      } catch (socketErr) {
-        failureCtx.socketCause = socketErr;
-        failureCtx.phase = "fetch";
-        throw socketErr;
-      }
-    } else {
-      // Node call with no socket path: plain HTTP.
-      res = await attempt(null);
+    try {
+      res = await attempt();
+    } catch (socketErr) {
+      failureCtx.socketCause = socketErr;
+      failureCtx.phase = "fetch";
+      throw socketErr;
     }
     try {
       const text = await res.text();
       return { status: res.status, headers: res.headers, text, failureCtx };
     } catch (err) {
-      if (localRouteSocket) {
-        failureCtx.socketCause = err;
-        failureCtx.phase = "body";
-      }
+      failureCtx.socketCause = err;
+      failureCtx.phase = "body";
       throw err;
     }
   } catch (err) {
@@ -1891,7 +1819,6 @@ async function verboseFetch(opts: {
   verbose: Verbose;
   headers: Record<string, string>;
   timeoutMs?: number;
-  socketPath?: string;
 }): Promise<BoundedResponse> {
   const headers = { ...opts.headers };
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
@@ -1915,7 +1842,6 @@ async function verboseFetch(opts: {
       body: bodyStr,
       verbose: opts.verbose,
       headers,
-      socketPath: opts.socketPath,
       timeoutMs,
     });
   } catch (err) {
@@ -1987,29 +1913,28 @@ export function isLoopbackNodeUrl(url: string): boolean {
 }
 
 export function nodeDownHint(): string {
-  const socketPath = defaultFolddbSocketPath();
   return (
-    `brain uses the local LastDB Unix socket at ${socketPath}. ` +
+    "brain uses the local LastDB Unix socket that the LastDB SDK finds. " +
     "Run `brain doctor` for a full diagnosis. " +
     "Check `lastdb status` and the configured LastDB service. " +
-    "If the node uses a different home, set `BRAIN_FOLDDB_SOCKET=/abs/path/to/folddb.sock` " +
+    "If the node uses a different home, set `LASTDB_SOCKET_PATH=<socket>` " +
     "or `LASTDB_HOME=<node-home>`."
   );
 }
 
-function socketMissingHint(socketPath: string): string {
+function socketMissingHint(): string {
   return (
-    `Start or reopen LastDB so it creates the Unix socket at ${socketPath}. ` +
+    "Start or reopen LastDB so it creates its Unix socket. " +
     "Run `brain doctor` for a full diagnosis. " +
-    "If the node uses a different home, set `BRAIN_FOLDDB_SOCKET=/abs/path/to/folddb.sock` " +
+    "If the node uses a different home, set `LASTDB_SOCKET_PATH=<socket>` " +
     "or `LASTDB_HOME=<node-home>`."
   );
 }
 
-function socketMissingAgentHint(socketPath: string): string {
+function socketMissingAgentHint(): string {
   return (
-    `The local node socket is absent at ${socketPath}. Start LastDB, or point ` +
-    "`BRAIN_FOLDDB_SOCKET` / `LASTDB_HOME` at the running node's socket."
+    "The local node socket is absent. Start LastDB, or point " +
+    "`LASTDB_SOCKET_PATH` / `LASTDB_HOME` at the running node's socket."
   );
 }
 
@@ -2100,24 +2025,34 @@ function connectionError(
   // Distinguish missing socket (ENOENT) from a present-but-refusing socket
   // via the connect errno — no filesystem probe of the config path.
   const socketCause = ctx.socketCause ?? cause;
-  const socketPath = ctx.routeSocket?.socketPath ?? ctx.socketPath;
+  const socketPath = ctx.socketPath;
+  // The SDK found no socket file: its message names where it looked.
+  if (socketCause instanceof NodeSocketMissingError) {
+    return new BrainError({
+      code: "service_unreachable",
+      message: `node not running: ${socketCause.message} ${DOCTOR_TIP}.`,
+      hint: socketMissingHint(),
+      agentHint: socketMissingAgentHint(),
+      cause: socketCause,
+    });
+  }
   if (socketPath && errnoCode(socketCause) === "ENOENT") {
     return new BrainError({
       code: "service_unreachable",
       message: `node not running: Unix socket not found at ${socketPath} ${DOCTOR_TIP}.`,
-      hint: socketMissingHint(socketPath),
-      agentHint: socketMissingAgentHint(socketPath),
+      hint: socketMissingHint(),
+      agentHint: socketMissingAgentHint(),
       cause: ctx.socketCause !== undefined
         ? { socket: ctx.socketCause, fallback: cause }
         : cause,
     });
   }
-  if (ctx.routeSocket && ctx.socketCause !== undefined) {
+  if (socketPath && ctx.socketCause !== undefined) {
     return new BrainError({
       code: "service_unreachable",
-      message: `node socket not reachable at unix:${ctx.routeSocket.socketPath} ${DOCTOR_TIP}.`,
-      hint: socketUnreachableHint(ctx.routeSocket.socketPath),
-      agentHint: socketUnreachableAgentHint(ctx.routeSocket.socketPath),
+      message: `node socket not reachable at unix:${socketPath} ${DOCTOR_TIP}.`,
+      hint: socketUnreachableHint(socketPath),
+      agentHint: socketUnreachableAgentHint(socketPath),
       cause: { socket: ctx.socketCause, fallback: cause },
     });
   }
@@ -2144,7 +2079,6 @@ function connectionError(
 function fetchTransport(
   baseUrl: string,
   defaultHeaders: Record<string, string>,
-  socketPath?: string,
 ): SdkTransport {
   return {
     target: baseUrl,
@@ -2175,7 +2109,6 @@ function fetchTransport(
           method,
           headers,
           body: bodyStr,
-          socketPath,
           timeoutMs,
         });
       } catch (err) {
@@ -2290,7 +2223,6 @@ function mapSdkDataError(
   baseUrl: string,
   method: string,
   path: string,
-  socketPath?: string,
 ): BrainError {
   // NB: NodeTooOldError subclasses RequestRejectedError — order matters. Its
   // message is already the one line an operator needs (who needs what, what
@@ -2330,11 +2262,7 @@ function mapSdkDataError(
     // Classify on the message the SDK's transport actually emits.
     const reachable = sdkTransportReachableError(err, method, path);
     if (reachable) return reachable;
-    return connectionError(baseUrl, err, {
-      socketPath,
-      routeSocket: localNodeRouteSocket(socketPath),
-      socketCause: err,
-    });
+    return connectionError(baseUrl, err, { socketCause: err });
   }
   if (err instanceof BrainError) return err;
   return new BrainError({

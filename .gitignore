@@ -3,13 +3,6 @@ dist/
 .DS_Store
 *.log
 
-# ...but the vendored @lastdb/app-sdk IS distributed as its prebuilt dist/ — it
-# has no source build step in this repo, so its dist/ must be committed. Without
-# this negation the global `dist/` rule above silently drops the SDK's only
-# runtime code, leaving `@lastdb/app-sdk: file:./vendor/lastdb-app-sdk` an empty
-# shell when installed from a `github:` specifier.
-!/vendor/lastdb-app-sdk/dist/
-
 # Bun
 bun.lockb
 
@@ -30,8 +23,6 @@ config.json
 .vscode/
 .idea/
 *.swp
-!/vendor/edgevector-search/
-!/vendor/edgevector-search/**
 
 # Local marker written by `last-stack-portal-wt` into every portal worktree.
 .portal-worktree

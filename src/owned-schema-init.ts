@@ -34,8 +34,5 @@ export function syncOwnedModel(
     appIdentityEnforce: false,
     schemaFieldAliases: canonicalProfilesForHashes(schemaHashes),
   };
-  if (existing?.nodeSocketPath && !next.nodeSocketPath) {
-    next.nodeSocketPath = existing.nodeSocketPath;
-  }
   return next;
 }

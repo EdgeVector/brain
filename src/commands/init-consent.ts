@@ -10,7 +10,6 @@ export type EstablishConsentOptions = {
   scope?: string;
   print?: (line: string) => void;
   verbose?: Verbose;
-  socketPath?: string;
   recoveredIdentity?: boolean;
   store?: CapabilityStore;
   transport?: ConsentTransport;
