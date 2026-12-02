@@ -1,7 +1,7 @@
 import { canonicalProfilesForHashes } from "./canonical-vocabulary.ts";
 import { coordinateId, expectationMatches, toAppMutation, type RecordPreimage } from "./complete-record.ts";
 import { ownedSchemas, viaName } from "./multi-key.ts";
-import { discoverSocketPath, NodeSocketMissingError } from "./node-socket.ts";
+import { callNodeRaw, NodeSocketMissingError, parseJsonSafe, sdkNodeTransport } from "./node-transport.ts";
 import { QUERY_PAGE_SIZE, queryPageSize } from "./query-page-size.ts";
 import { RECORD_BUDGET_BYTES, RECORD_CAP_BYTES, recordBudgetMessage, recordBytes } from "./record-cap.ts";
 export { QUERY_PAGE_SIZE };
@@ -34,12 +34,10 @@ import {
   type Record as SdkRecord,
   type WriteItem,
   type NodeVersion as SdkNodeVersion,
-  type Transport as SdkTransport,
 } from "@lastdb/app-sdk";
 
 import type { Config } from "./config.ts";
 import type { AddSchemaRequest, RecordType } from "./schemas.ts";
-import { beginFetch, endFetch } from "./slow-call.ts";
 
 export type Verbose = (msg: string) => void;
 
@@ -59,25 +57,6 @@ export type NativeIndexHit = {
   key_value: { hash: string | null; range: string | null };
   value: string;
   metadata?: { fragment_idx?: number; match_type?: string; score?: number };
-};
-
-export type SearchOptions = {
-  exact?: boolean;
-  minScore?: number;
-  // Schema names to restrict Search app results to (matched against
-  // SearchHit.schemaName). Brain's semantic path depends on the node-mediated
-  // Search app (`POST /api/app/search`); scoped targets keep unrelated schemas
-  // on the same daemon (Persona, User Accounts, Contacts, CalendarEvent, ...)
-  // from drowning brain hits out of the top-K. Empty / omitted => no filter.
-  //
-  // Under app_identity v3.1 this filter is largely REDUNDANT: brain's schemas
-  // are namespaced under `brain/*` (owner_app_id folds into the identity hash),
-  // so the hashes brain queries no longer collide with other apps' schemas on
-  // a shared daemon. The design's optional `X-App-ID` read hint is the eventual
-  // replacement. We keep this filter for now — it stays correct (it filters by
-  // the app-namespaced hash) and harmless, and it protects search quality
-  // during the migration window before every node carries namespaced data.
-  schemas?: string[];
 };
 
 export type RawResponse = {
@@ -269,7 +248,7 @@ export function writeTimeoutMs(bodyBytes: number): number {
   return Math.min(Math.max(DEFAULT_TIMEOUT_MS, scaled), MAX_WRITE_TIMEOUT_MS);
 }
 
-function isTimeoutError(err: unknown): boolean {
+export function isTimeoutError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   if (err.name === "TimeoutError" || err.name === "AbortError") return true;
   const cause = (err as { cause?: unknown }).cause;
@@ -320,7 +299,7 @@ export function timeoutHint(
 
 // A stalled request/body-read fails fast with the idempotent-retry hint: every
 // brain write is an upsert keyed by slug, so re-running the command is safe.
-function timeoutError(
+export function timeoutError(
   path: string,
   method: string,
   timeoutMs: number,
@@ -645,7 +624,6 @@ export type NodeClient = {
     schemaHash: string,
     opts?: { limit?: number; cursor?: string },
   ): Promise<SchemaRecordKeyPage>;
-  search(query: string, opts?: SearchOptions): Promise<NativeIndexHit[]>;
   rawCall(method: string, path: string, body?: unknown): Promise<RawResponse>;
 };
 
@@ -673,9 +651,10 @@ export function newNodeClient(opts: {
   void opts.capability;
   void opts.skipApiVersionGate;
 
-  const sdkTransport = fieldAliasTransport(fetchTransport(
+  const sdkTransport = fieldAliasTransport(sdkNodeTransport(
     url,
     { "X-LastDB-Client": "brain" },
+    verbose,
   ), fieldProfiles);
   const sdk = new LastDbClient(appId, sdkTransport);
   const recordSchemas = new Map(ownedSchemas().flatMap(({ schema }) => [
@@ -1097,15 +1076,6 @@ export function newNodeClient(opts: {
       }]);
       await writeMutations(mutations);
     },
-    async search(query, searchOpts) {
-      const schemaTargets = uniqueStrings(searchOpts?.schemas ?? []);
-      const bodies = schemaTargets.length === 0
-        ? [{ query, k: 50 }]
-        : schemaTargets.map((target) => ({ query, k: 50, target }));
-      const hits: LocalSearchHit[] = [];
-      for (const body of bodies) hits.push(...await postSearch(sdkTransport, url, body));
-      return sdkSearchHitsToNative(hits, searchOpts, query, schemaTargets);
-    },
     async rawCall(method, path, body) {
       const { res, readBody } = await callNodeRaw(
         url, path, method, encodeFieldRequest(path, body, fieldProfiles), verbose,
@@ -1466,118 +1436,6 @@ function asKey(value: unknown): { hash: string; range: string | null } | null {
   return { hash: body.hash, range: body.range };
 }
 
-type LocalSearchHit = {
-  score: number | null;
-  schemaName: string;
-  schemaDisplayName: string | null;
-  fields: Record<string, unknown>;
-  keyValue: { hash: string | null; range: string | null } | null;
-  key: string;
-};
-
-function parseSearchHits(body: unknown): LocalSearchHit[] {
-  const root = body && typeof body === "object" ? body as Record<string, unknown> : {};
-  const list = Array.isArray(root.results) ? root.results : Array.isArray(root.hits) ? root.hits : [];
-  return list.flatMap((raw): LocalSearchHit[] => {
-    if (!raw || typeof raw !== "object") return [];
-    const obj = raw as Record<string, unknown>;
-    const fields = obj.fields && typeof obj.fields === "object" && !Array.isArray(obj.fields)
-      ? obj.fields as Record<string, unknown>
-      : {};
-    const keyValueRaw = obj.key_value ?? obj.keyValue;
-    let keyValue: LocalSearchHit["keyValue"] = null;
-    const keyObject = keyValueRaw && typeof keyValueRaw === "object"
-      ? keyValueRaw as Record<string, unknown>
-      : obj.key && typeof obj.key === "object"
-        ? obj.key as Record<string, unknown>
-        : null;
-    if (keyObject) {
-      keyValue = {
-        hash: typeof keyObject.hash === "string" ? keyObject.hash : null,
-        range: typeof keyObject.range === "string" ? keyObject.range : null,
-      };
-    }
-    return [{
-      score: typeof obj.score === "number" ? obj.score : null,
-      schemaName: typeof obj.schema_name === "string"
-        ? obj.schema_name
-        : typeof obj.schemaName === "string" ? obj.schemaName : "",
-      schemaDisplayName: typeof obj.schema_display_name === "string"
-        ? obj.schema_display_name
-        : typeof obj.schemaDisplayName === "string" ? obj.schemaDisplayName : null,
-      fields,
-      keyValue,
-      key: typeof obj.key === "string" ? obj.key : "",
-    }];
-  });
-}
-
-async function postSearch(
-  transport: SdkTransport,
-  baseUrl: string,
-  body: unknown,
-): Promise<LocalSearchHit[]> {
-  let response: { status: number; body: unknown };
-  try {
-    response = await transport.send("POST", "/api/app/search", { body });
-  } catch (err) {
-    throw mapSdkDataError(err, baseUrl, "POST", "/api/app/search");
-  }
-  if (response.status !== 200) throw mapNodeError(response.status, response.body, "/api/app/search");
-  return parseSearchHits(response.body);
-}
-function sdkSearchHitsToNative(
-  hits: LocalSearchHit[],
-  searchOpts: SearchOptions | undefined,
-  query: string,
-  schemaTargets: string[],
-): NativeIndexHit[] {
-  const targetSet = schemaTargets.length > 0 ? new Set(schemaTargets) : null;
-  const minScore = searchOpts?.minScore;
-  const exactNeedle = searchOpts?.exact ? query.toLowerCase() : null;
-  return hits.flatMap((hit): NativeIndexHit[] => {
-    if (targetSet && !targetSet.has(hit.schemaName)) return [];
-    const text = searchHitText(hit);
-    if (exactNeedle && !text.toLowerCase().includes(exactNeedle)) return [];
-    const score = hit.score ?? undefined;
-    if (typeof minScore === "number" && (score === undefined || score < minScore)) {
-      return [];
-    }
-    return [{
-      schema_name: hit.schemaName,
-      schema_display_name: hit.schemaDisplayName,
-      field: "body",
-      key_value: sdkKeyToBrainKey(hit.keyValue, hit.key),
-      value: text,
-      metadata: {
-        score,
-        match_type: "app_scoped_search",
-      },
-    }];
-  });
-}
-
-function searchHitText(hit: LocalSearchHit): string {
-  const title = typeof hit.fields.title === "string" ? hit.fields.title : "";
-  const body = typeof hit.fields.body === "string" ? hit.fields.body : "";
-  const value = [title, body].filter((s) => s.length > 0).join("\n").trim();
-  return value.length > 0 ? value : JSON.stringify(hit.fields);
-}
-
-function sdkKeyToBrainKey(
-  keyValue: { hash: string | null; range: string | null } | null,
-  renderedKey: string,
-): { hash: string | null; range: string | null } {
-  if (keyValue !== null) {
-    return { hash: keyValue.hash, range: keyValue.range };
-  }
-  return { hash: renderedKey.length > 0 ? renderedKey : null, range: null };
-}
-
-function uniqueStrings(values: string[]): string[] {
-  return Array.from(new Set(values.filter((s) => typeof s === "string" && s.length > 0)));
-}
-
 // Thin convenience wrapper mirroring `newWriteClientFromCfg`: every plain
 // read call site (`ask`, `get`, `list`, `search`, `raw`) was spelling out
 // the same `{ baseUrl: cfg.nodeUrl, userHash: cfg.userHash, verbose }`
@@ -1638,257 +1496,6 @@ function bodyMessage(body: unknown): string | undefined {
 
 function stripTrailingSlash(url: string): string {
   return url.endsWith("/") ? url.slice(0, -1) : url;
-}
-
-async function callNodeRaw(
-  baseUrl: string,
-  path: string,
-  method: string,
-  body: unknown,
-  verbose: Verbose,
-  extraHeaders?: Record<string, string>,
-): Promise<BoundedResponse> {
-  return verboseFetch({
-    baseUrl,
-    path,
-    method,
-    body,
-    verbose,
-    // X-LastDB-Client is a best-effort ops label for Mini request telemetry
-    // (not a security boundary).
-    headers: {
-      "X-LastDB-Client": "brain",
-      ...(extraHeaders ?? {}),
-    },
-  });
-}
-
-// The result of a bounded request: the response headers, plus a `readBody`
-// closure that drains the body UNDER THE SAME DEADLINE as the fetch. The node
-// returns headers as soon as it accepts the request, then can stall for the
-// whole cold-schema-init window while streaming the body; a plain
-// `await res.text()` after the fetch is NOT covered by the fetch's own abort,
-// so that stall used to hang the CLI unbounded. One abort signal governs
-// both halves, and the timer is cleared the instant the body is fully read.
-type ReadBody = {
-  (opts: { asText: true }): Promise<string>;
-  (opts?: { asText?: false }): Promise<unknown>;
-};
-
-type BoundedResponse = {
-  res: Response;
-  readBody: ReadBody;
-};
-
-// The request path without its `?query`/`#fragment`, for slow-call labels.
-function pathOnly(path: string): string {
-  const end = path.search(/[?#]/);
-  return end === -1 ? path : path.slice(0, end);
-}
-
-// Every node route goes to the one socket the SDK finds (see node-socket.ts).
-type ConnectionErrorContext = {
-  /** The socket path the SDK found; unset when it found none. */
-  socketPath?: string;
-  socketCause?: unknown;
-  phase?: "fetch" | "body";
-};
-
-type BoundedFetchFailureContext = ConnectionErrorContext;
-
-class BoundedFetchFailure extends Error {
-  override readonly cause: unknown;
-  readonly failureCtx: BoundedFetchFailureContext;
-  readonly timeout: boolean;
-
-  constructor(cause: unknown, failureCtx: BoundedFetchFailureContext) {
-    super(cause instanceof Error ? cause.message : String(cause));
-    this.name = "BoundedFetchFailure";
-    this.cause = cause;
-    this.failureCtx = failureCtx;
-    this.timeout = isTimeoutError(cause);
-  }
-}
-
-class BrainTransportError extends TransportError {
-  readonly failureCtx: BoundedFetchFailureContext;
-
-  constructor(message: string, failureCtx: BoundedFetchFailureContext) {
-    super(message);
-    this.failureCtx = failureCtx;
-  }
-}
-
-type BoundedFetchResult = {
-  status: number;
-  headers: Headers;
-  text: string;
-  failureCtx: BoundedFetchFailureContext;
-};
-
-async function boundedNodeFetch(opts: {
-  baseUrl: string;
-  path: string;
-  method: string;
-  body?: string;
-  verbose?: Verbose;
-  headers: Record<string, string>;
-  timeoutMs: number;
-}): Promise<BoundedFetchResult> {
-  const headers = { ...opts.headers };
-  const bodyBytes = Buffer.byteLength(opts.body ?? "");
-  const failureCtx: BoundedFetchFailureContext = {};
-  // The SDK finds the socket. No socket there is a node that is not running.
-  let socketPath: string;
-  try {
-    socketPath = await discoverSocketPath();
-  } catch (err) {
-    failureCtx.socketCause = err;
-    failureCtx.phase = "fetch";
-    throw new BoundedFetchFailure(err, failureCtx);
-  }
-  failureCtx.socketPath = socketPath;
-  opts.verbose?.(
-    `→ NODE ${opts.method} ${opts.path} [unix:${socketPath}]` +
-      (opts.body !== undefined ? ` bodyBytes=${bodyBytes}` : ""),
-  );
-
-  // One controller for the whole request lifecycle (headers + body). This core
-  // reads the body before returning, so the timer is always cleared in this
-  // function even when a wrapper never asks to parse the response.
-  const controller = new AbortController();
-  const timer = setTimeout(() => {
-    controller.abort(new DOMException("deadline exceeded", "TimeoutError"));
-  }, opts.timeoutMs);
-
-  const attempt = async (): Promise<Response> => {
-    const url = `http://localhost${opts.path}`;
-    const transport = `unix:${socketPath}`;
-    opts.verbose?.(
-      `→ NODE ${opts.method} ${url} [${transport}]` +
-        (opts.body !== undefined ? ` bodyBytes=${bodyBytes}` : ""),
-    );
-    const init: RequestInit & { unix?: string } = {
-      method: opts.method,
-      headers,
-      body: opts.body,
-      signal: controller.signal,
-      unix: socketPath,
-    };
-    const r = await fetch(url, init);
-    opts.verbose?.(`← NODE ${opts.method} ${url} [${transport}] status=${r.status}`);
-    return r;
-  };
-
-  let res: Response;
-  // Slow-call accounting covers the same span as the deadline: send through
-  // body fully read, failures included — a timed-out fetch still spent the
-  // wall clock it is charged for.
-  const slowCallStart = beginFetch();
-  try {
-    try {
-      res = await attempt();
-    } catch (socketErr) {
-      failureCtx.socketCause = socketErr;
-      failureCtx.phase = "fetch";
-      throw socketErr;
-    }
-    try {
-      const text = await res.text();
-      return { status: res.status, headers: res.headers, text, failureCtx };
-    } catch (err) {
-      failureCtx.socketCause = err;
-      failureCtx.phase = "body";
-      throw err;
-    }
-  } catch (err) {
-    throw new BoundedFetchFailure(err, failureCtx);
-  } finally {
-    clearTimeout(timer);
-    endFetch(slowCallStart, `${opts.method} ${pathOnly(opts.path)}`);
-  }
-}
-
-// Shared inner fetch for the node client. Same shape and intent as the
-// per-flag helpers in PRs #87/#88/#89/#97.
-async function verboseFetch(opts: {
-  baseUrl: string;
-  path: string;
-  method: string;
-  body: unknown;
-  verbose: Verbose;
-  headers: Record<string, string>;
-  timeoutMs?: number;
-}): Promise<BoundedResponse> {
-  const headers = { ...opts.headers };
-  if (opts.body !== undefined) headers["Content-Type"] = "application/json";
-  const bodyStr =
-    opts.body === undefined
-      ? undefined
-      : typeof opts.body === "string"
-        ? opts.body
-        : JSON.stringify(opts.body);
-  // Scale the deadline by body size for writes: a bodyless request (GET/read)
-  // has 0 bytes → exactly DEFAULT_TIMEOUT_MS (reads stay snappy), while a large
-  // write body grows the deadline so it isn't capped by the small-record flat
-  // 30s. An explicit per-call `timeoutMs` or BRAIN_HTTP_TIMEOUT_MS still wins.
-  const timeoutMs = opts.timeoutMs ?? writeTimeoutMs(Buffer.byteLength(bodyStr ?? ""));
-  let result: BoundedFetchResult;
-  try {
-    result = await boundedNodeFetch({
-      baseUrl: opts.baseUrl,
-      path: opts.path,
-      method: opts.method,
-      body: bodyStr,
-      verbose: opts.verbose,
-      headers,
-      timeoutMs,
-    });
-  } catch (err) {
-    if (err instanceof BoundedFetchFailure) {
-      if (err.timeout) {
-        throw timeoutError(opts.path, opts.method, timeoutMs, err.cause);
-      }
-      throw connectionError(opts.baseUrl, err.cause, err.failureCtx);
-    }
-    throw err;
-  }
-
-  const readBody = (async (readOpts?: { asText?: boolean }): Promise<unknown> => {
-    try {
-      if (readOpts?.asText) return result.text;
-      return parseBody(result.text);
-    } catch (err) {
-      throw new BrainError({
-        code: "response_parse_failed",
-        message: `Failed to parse ${opts.method} ${opts.path} response body: ${err instanceof Error ? err.message : String(err)}.`,
-        cause: err,
-      });
-    }
-  }) as ReadBody;
-
-  return { res: new Response(null, { status: result.status, headers: result.headers }), readBody };
-}
-
-function parseJsonSafe(text: string): unknown {
-  if (text.length === 0) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
-// Parse an already-read response body: JSON when it parses, the raw text
-// otherwise, null when empty. (The body read itself is deadline-bounded in
-// `verboseFetch`; this is the pure parse step.)
-function parseBody(text: string): unknown {
-  if (text.length === 0) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
 }
 
 // True when a node URL points at the local machine (loopback host). The
@@ -2008,6 +1615,14 @@ export function nodeHttpErrorHint(err: unknown): string {
   );
 }
 
+// Facts about a failed node request, for `connectionError`.
+export type ConnectionErrorContext = {
+  /** The socket path the SDK found; unset when it found none. */
+  socketPath?: string;
+  socketCause?: unknown;
+  phase?: "fetch" | "body";
+};
+
 function errnoCode(err: unknown): string {
   if (!err || typeof err !== "object") return "";
   if ("code" in err && typeof (err as { code: unknown }).code === "string") {
@@ -2017,7 +1632,7 @@ function errnoCode(err: unknown): string {
   return "";
 }
 
-function connectionError(
+export function connectionError(
   baseUrl: string,
   cause: unknown,
   ctx: ConnectionErrorContext = {},
@@ -2067,73 +1682,6 @@ function connectionError(
 // ---------------------------------------------------------------------------
 // @lastdb/app-sdk glue
 // ---------------------------------------------------------------------------
-
-/**
- * A fetch-backed implementation of the SDK's pluggable Transport. The SDK's
- * built-in `httpTransport` rides node:http; brain deliberately injects this
- * one so that (a) every HTTP request brain makes — SDK paths included — goes
- * through the same global `fetch` (which the unit suite stubs to capture
- * outgoing requests), and (b) a non-JSON body degrades to `body: null`
- * instead of a hard transport error, matching brain's tolerant `parseBody`.
- */
-function fetchTransport(
-  baseUrl: string,
-  defaultHeaders: Record<string, string>,
-): SdkTransport {
-  return {
-    target: baseUrl,
-    async send(
-      method: "GET" | "POST",
-      path: string,
-      options: { headers?: Record<string, string>; body?: unknown } = {},
-    ) {
-      const headers: Record<string, string> = {
-        ...defaultHeaders,
-        ...(options.headers ?? {}),
-      };
-      const bodyStr =
-        options.body === undefined ? undefined : JSON.stringify(options.body);
-      if (bodyStr !== undefined) headers["Content-Type"] = "application/json";
-
-      // Payload-scaled deadline (see writeTimeoutMs): the mutation/write path
-      // routes through here, and its node-side cost is O(body) because the node
-      // chunk-embeds the whole body. A bodyless GET → 0 bytes → DEFAULT, so
-      // reads through this transport keep the fast deadline.
-      const timeoutMs = writeTimeoutMs(Buffer.byteLength(bodyStr ?? ""));
-
-      let res: BoundedFetchResult;
-      try {
-        res = await boundedNodeFetch({
-          baseUrl,
-          path,
-          method,
-          headers,
-          body: bodyStr,
-          timeoutMs,
-        });
-      } catch (err) {
-        if (err instanceof BoundedFetchFailure) {
-          if (err.timeout) throw timeoutError(path, method, timeoutMs, err.cause);
-          throw new BrainTransportError(
-            `request to ${baseUrl}${path} failed: ${err.message}`,
-            err.failureCtx,
-          );
-        }
-        throw err;
-      }
-
-      let parsed: unknown = null;
-      if (res.text.length > 0) {
-        try {
-          parsed = JSON.parse(res.text);
-        } catch {
-          parsed = null;
-        }
-      }
-      return { status: res.status, body: parsed };
-    },
-  };
-}
 
 /**
  * Translate an @lastdb/app-sdk typed error back into brain's BrainError
@@ -2248,9 +1796,6 @@ function mapSdkDataError(
   }
   if (err instanceof UnexpectedResponseError) {
     return mapNodeError(err.status, err.body, path);
-  }
-  if (err instanceof BrainTransportError) {
-    return connectionError(baseUrl, err, err.failureCtx);
   }
   if (err instanceof TransportError) {
     // The SDK collapses three DIFFERENT situations into one bare

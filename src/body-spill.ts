@@ -86,10 +86,6 @@ export function parseSpillMarker(value: string): SpillMarker | null {
   };
 }
 
-export function hasSpillMarker(value: unknown): boolean {
-  return typeof value === "string" && parseSpillMarker(value) !== null;
-}
-
 function markerLine(field: string, sha256: string, bytes: number, headHash: string): string {
   return `<!-- brain-body-file v1 field=${field} sha256=${sha256} bytes=${bytes} head=${headHash} -->`;
 }
@@ -543,15 +539,6 @@ function planSeal(
     spill.push({ field: e.field, full: fullOf(e), headBytes: built.heads.get(e.field) ?? 0 });
   }
   return { stored: built.stored, spill, pass };
-}
-
-/** Which fields of this record would spill if it were written now. Pure: no reads, no writes. */
-export function fieldsToSpill(
-  type: RecordType,
-  slug: string,
-  fields: Record<string, unknown>,
-): string[] {
-  return planSeal(type, slug, fields).spill.map((s) => s.field);
 }
 
 async function commitChunks(opts: {

@@ -11,7 +11,7 @@ import {
 } from "./client.ts";
 import { CapabilitySession } from "./capability-session.ts";
 import type { Config } from "./config.ts";
-import { tryReadConfig } from "./config.ts";
+import { } from "./config.ts";
 import {
   defaultCapabilityStore,
 } from "./keychain.ts";
@@ -46,33 +46,6 @@ export type WriteNodeClient = {
   /** The underlying session for advanced callers. */
   session: CapabilitySession;
 };
-
-/**
- * Client-side enforcement switch, mirroring the node's `APP_IDENTITY_ENFORCE`.
- * Defaults ON (matching the node, which enforces unless explicitly disabled).
- * Set `BRAIN_APP_IDENTITY_ENFORCE` to one of false/0/no/off to make brain
- * skip consent acquisition and send no capability headers — writes then land
- * as NodeOwner on a node that also has enforcement off (dogfood / local-dev /
- * test stacks). The node is the real enforcement boundary; this is the
- * client-side convenience escape hatch.
- */
-export function appIdentityEnforceEnabled(): boolean {
-  const raw = process.env.BRAIN_APP_IDENTITY_ENFORCE;
-  if (raw !== undefined) {
-    const v = raw.trim().toLowerCase();
-    return !(v === "false" || v === "0" || v === "no" || v === "off");
-  }
-  // Legacy Mini first-run configs may pin appIdentityEnforce:false from the
-  // retired unregistered-schema bootstrap. This is compatibility state, not a
-  // local-schema option. Config flag applies only when env is unset.
-  try {
-    const cfg = tryReadConfig();
-    if (cfg && cfg.appIdentityEnforce === false) return false;
-  } catch {
-    // Config missing / unreadable → default enforce-on.
-  }
-  return true;
-}
 
 function plainNodeClient(opts: WriteNodeClientOptions): WriteNodeClient {
   const store = opts.store ?? defaultCapabilityStore();

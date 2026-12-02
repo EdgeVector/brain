@@ -70,8 +70,6 @@ export type CapabilityToken = {
   capability_id: string;
 };
 
-export type SignatureEnvelope = { payload: string; signature: string };
-
 export type CapabilityVerification =
   | { ok: true; token: CapabilityToken }
   | { ok: false; problem: "malformed" | "audience_mismatch" | "integrity"; tokenAppId?: string };
@@ -253,22 +251,6 @@ function brainSurfaceFor(
 // Idempotency check (used by `brain init` to skip the inline consent step
 // when a live capability is already on disk)
 // ---------------------------------------------------------------------------
-
-/**
- * Read-only: does this store hold a structurally-valid, JCS-integrity-bound
- * capability for `appId` on this `nodeUrl`? Does NOT clear corrupt cache (use
- * CapabilitySession for that lifecycle); intended for `brain init`'s
- * idempotency gate so re-running init never re-prompts.
- */
-export async function hasValidCachedCapability(
-  store: CapabilityStore,
-  nodeUrl: string,
-  appId: string = BRAIN_APP_ID,
-): Promise<boolean> {
-  const cached = await store.load(nodeUrl);
-  if (cached === null) return false;
-  return verifyCapabilityBlob(cached.blob, appId).ok;
-}
 
 // ---------------------------------------------------------------------------
 // Consent acquisition (request-consent → poll consent-status)

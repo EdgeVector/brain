@@ -1,6 +1,6 @@
 // Short text helper and the summary shape a type-page list returns.
 
-import type { BrainRecord } from "./record.ts";
+import type { } from "./record.ts";
 
 /** The first `maxBytes` bytes of `text`, cut on a code point boundary. */
 export function utf8Head(text: string, maxBytes: number): string {
@@ -30,8 +30,3 @@ export type SnapshotSummary = {
   updated_at: string;
   [extraField: string]: string | string[] | undefined;
 };
-
-/** One parsed index payload: the whole record, or a cut summary that needs completing. */
-export type IndexSnapshot =
-  | { cut: false; record: BrainRecord }
-  | { cut: true; summary: SnapshotSummary; cutFields: string[] };

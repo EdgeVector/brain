@@ -19,7 +19,7 @@ import {
   type Verbose,
 } from "../client.ts";
 import { tryReadConfig } from "../config.ts";
-import { discoveredSocketPathOrUndefined } from "../node-socket.ts";
+import { discoveredSocketPathOrUndefined } from "../node-transport.ts";
 import { resolvePrintSink } from "../format.ts";
 import {
   runEmbeddingProbe,
@@ -305,7 +305,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
   // Cheap when it passes (one app-search request); the heavy freshness probe stays
   // gated behind --freshness.
   if (provisioned && schemasLoadedOk) {
-    const embed = await runEmbeddingProbe(nodeClient, verbose, {
+    const embed = await runEmbeddingProbe(verbose, {
       queryPlane: opts.searchPlane,
     });
     checks.push(embed);

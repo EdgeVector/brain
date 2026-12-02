@@ -72,6 +72,10 @@ expect "search hits" "$(jq -c '[.[].slug]' "$work/search.json")" '["ci-main"]'
 brain ask zebra --json > "$work/ask.json"
 expect "ask hits" "$(jq -c '[.[].slug]' "$work/ask.json")" '["ci-main"]'
 
+# --- find ranks by LastSeek only; without it the command says so and exits non-zero.
+if brain find --match zebra > "$work/find.out" 2>&1; then fail "find answered without LastSeek"; fi
+grep -q "brain find needs LastSeek" "$work/find.out" || fail "find did not say it needs LastSeek: $(cat "$work/find.out")"
+
 # --- list --type with -n 3: three pages over eight records. Newest first, equal times by slug.
 page_walk() {
   # page_walk <label> <size> <expected slugs, comma separated> [list options...]

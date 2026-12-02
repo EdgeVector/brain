@@ -4,14 +4,7 @@
 import { createHash } from "node:crypto";
 
 import type { CapabilityStore, StoredCapability } from "./capability.ts";
-import { brainDataDir } from "./config.ts";
-
-/** Directory that used to hold the file store. */
-export function brainDir(): string {
-  const override = process.env.BRAIN_CAPABILITY_DIR;
-  if (override && override.length > 0) return override;
-  return brainDataDir();
-}
+import { } from "./config.ts";
 
 function defaultAppId(): string {
   return "brain";

@@ -20,7 +20,7 @@
 // No BM25, no LLM query expansion: `find`'s recall lever is the CALLER
 // supplying more/better probes, not brain rephrasing on its own.
 
-import { recordTypeForHash, type SearchOptions as ClientSearchOptions, type Verbose } from "../client.ts";
+import { BrainError, recordTypeForHash, type NativeIndexHit, type Verbose } from "../client.ts";
 import { newSearchClientFromCfg } from "../write-context.ts";
 import { querySearchPlane } from "../search-plane.ts";
 import type { Config } from "../config.ts";
@@ -114,8 +114,6 @@ export async function findCmd(opts: FindOptions): Promise<FindResult> {
     const probe = opts.matches[mi]!;
     const label = `match[${mi}]`;
 
-    const clientOpts: ClientSearchOptions = {};
-    if (brainSchemas.length > 0) clientOpts.schemas = brainSchemas;
     const plane = await querySearchPlane({
       query: probe,
       k: RANKER_LIMIT,
@@ -123,7 +121,7 @@ export async function findCmd(opts: FindOptions): Promise<FindResult> {
       schemas: brainSchemas.length > 0 ? brainSchemas : undefined,
       verbose: opts.verbose,
     });
-    let raw: Awaited<ReturnType<typeof node.search>> = [];
+    let raw: NativeIndexHit[] = [];
     if (plane !== null && plane.length > 0) {
       raw = plane.map((h) => ({
         schema_name: h.schema_name,
@@ -133,13 +131,17 @@ export async function findCmd(opts: FindOptions): Promise<FindResult> {
         metadata: { score: h.score, match_type: "search-plane" },
       }));
       opts.verbose?.(`${label} → ${raw.length} hit(s) via search-plane`);
+    } else if (plane === null) {
+      // `brain find` ranks by LastSeek only. Brain has no keyword ranking of its own for it.
+      throw new BrainError({
+        code: "lastseek_unavailable",
+        message:
+          "brain find needs LastSeek and LastSeek could not answer: it is not installed, " +
+          "or its index for brain is not ready.",
+        hint: "Install LastSeek, run `brain index`, then check `lastseek status --app brain`. `brain search` still answers from keyword matches.",
+      });
     } else {
-      opts.verbose?.(
-        plane !== null
-          ? `${label}: search-plane empty; node /api/app/search fallback`
-          : `${label}: search-plane unavailable; node /api/app/search fallback`,
-      );
-      raw = await node.search(probe, clientOpts);
+      opts.verbose?.(`${label}: search-plane answered with no hits`);
     }
 
     const collapsed = dedupeHits(raw);

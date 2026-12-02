@@ -10,8 +10,8 @@ import { syncOwnedModel } from "../owned-schema-init.ts";
 
 import { existsSync, readFileSync } from "node:fs";
 
-import { discoveredSocketPathOrUndefined } from "../node-socket.ts";
-import { newNodeClient, BrainError, nodeDownHint, isLoopbackNodeUrl, type Verbose } from "../client.ts";
+import { discoveredSocketPathOrUndefined } from "../node-transport.ts";
+import { isLoopbackNodeUrl, type Verbose } from "../client.ts";
 import { UNIQUE_SCHEMAS } from "../schemas.ts";
 import {
   CONFIG_VERSION,
@@ -52,66 +52,7 @@ export type InitOptions = {
 // (hostname only). It is not a TCP endpoint.
 export const DEFAULT_NODE_URL = "http://127.0.0.1";
 
-// Default cold-build retry schedule. Two competing cases share one budget:
-//   - The COMMON new-dev miss: the node just isn't running yet. init prints
-//     socket-first recovery guidance immediately; the dev reads it, starts the
-//     node, and wants init to notice *promptly*.
-//   - The contributor-from-source case: first `fold/run.sh` compiles Rust and
-//     can take a few minutes before the node starts listening, so the TOTAL
-//     wait must stay generous.
-// The old schedule (5s, 10s, 20s, 30s, 60s, 60s ≈ 3m) covered the build case
-// but escalated the *gap* to 60s — a dev who started the daemon mid-wait could
-// sit idle for up to a minute before the next probe. A health probe is just a
-// cheap loopback GET, so there's no reason to back off that far: poll on a
-// short ramp then a flat ~5s cadence. Same ~3m total budget, but the gap is
-// capped at MAX_RETRY_GAP_MS so a just-started node is caught within ~5s.
-const RETRY_RAMP_MS = [2000, 3000];
-export const MAX_RETRY_GAP_MS = 5000;
-export const RETRY_TOTAL_BUDGET_MS = 185_000; // matches the old schedule's total
-// Non-interactive (no TTY) runs are the documented CI / agent / scripted
-// install path (`brain init --grant-consent </dev/null`). For an unattended
-// caller the node-down hint is already actionable on the FIRST probe, so a
-// ~3-minute retry against a down node is pure dead time — it can't read the
-// hint and start the daemon mid-wait. Fail fast after surfacing the hint:
-// just the short ramp (~5s total) so the script gets a quick, actionable
-// non-zero exit instead of a silent-looking hang. The long
-// RETRY_TOTAL_BUDGET_MS still applies to interactive runs, where a
-// from-source contributor watching a Rust cold build genuinely wants init to
-// keep polling until the node comes up.
-export const RETRY_TOTAL_BUDGET_MS_NONINTERACTIVE = 5000;
-// On the flat cadence, only emit a "still retrying…" heartbeat every Nth
-// attempt so the frequent polls don't spam the terminal (≈ every 30s at 5s).
-const RETRY_LOG_EVERY = 6;
-export const DEFAULT_RETRY_DELAYS_MS = buildRetrySchedule(RETRY_TOTAL_BUDGET_MS);
-export const NONINTERACTIVE_RETRY_DELAYS_MS = buildRetrySchedule(RETRY_TOTAL_BUDGET_MS_NONINTERACTIVE);
 
-// A short ramp (so the very first re-probe is quick) followed by a flat
-// MAX_RETRY_GAP_MS cadence, filling out the given total budget. No single gap
-// ever exceeds MAX_RETRY_GAP_MS.
-function buildRetrySchedule(totalBudgetMs: number): number[] {
-  const schedule: number[] = [];
-  let total = 0;
-  for (const gap of RETRY_RAMP_MS) {
-    if (total >= totalBudgetMs) break;
-    schedule.push(gap);
-    total += gap;
-  }
-  while (total < totalBudgetMs) {
-    schedule.push(MAX_RETRY_GAP_MS);
-    total += MAX_RETRY_GAP_MS;
-  }
-  return schedule;
-}
-
-function envRetryDelays(): number[] | null {
-  const raw = process.env.BRAIN_INIT_RETRY_DELAYS_MS;
-  if (raw === undefined) return null;
-  if (raw.length === 0) return [];
-  return raw
-    .split(",")
-    .map((s) => parseInt(s.trim(), 10))
-    .filter((n) => Number.isFinite(n) && n >= 0);
-}
 
 export type InitResult = {
   config: Config;
@@ -251,61 +192,7 @@ export function printNextSteps(
 
 }
 
-type ProbeResult = Awaited<ReturnType<ReturnType<typeof newNodeClient>["autoIdentity"]>>;
 
-type ProbeOpts = {
-  nodeUrl: string;
-  retryDelaysMs?: number[];
-  sleep?: (ms: number) => Promise<void>;
-  // Treat the current process as a TTY (default: process.stdin.isTTY). Gates
-  // the down-node retry budget: interactive runs keep the long compile-wait,
-  // non-interactive (CI/agent/scripted) runs fail fast. Injectable so the
-  // budget selection stays unit-testable — mirrors init-consent.ts's idiom.
-  isTty?: () => boolean;
-};
-
-export async function probeWithRetry(
-  probeClient: ReturnType<typeof newNodeClient>,
-  opts: ProbeOpts,
-  print: (line: string) => void,
-): Promise<ProbeResult> {
-  try {
-    return await probeClient.autoIdentity();
-  } catch (err) {
-    if (!isUnreachable(err)) throw err;
-    // Budget precedence (most explicit wins): a test/caller-injected
-    // `retryDelaysMs` → the `BRAIN_INIT_RETRY_DELAYS_MS` env override → the
-    // interactivity-aware default. Non-interactive runs (no TTY — the CI /
-    // agent / scripted install path) fail fast on a down node after surfacing
-    // the actionable hint; interactive runs keep the long compile-wait budget.
-    const isTty = (opts.isTty ?? defaultIsTty)();
-    const interactivityDefault = isTty ? DEFAULT_RETRY_DELAYS_MS : NONINTERACTIVE_RETRY_DELAYS_MS;
-    const delays = opts.retryDelaysMs ?? envRetryDelays() ?? interactivityDefault;
-    if (delays.length === 0) throw err;
-    const sleep = opts.sleep ?? defaultSleep;
-    print(
-      `        node not reachable at ${opts.nodeUrl}. ${nodeDownHint()}`,
-    );
-    for (let i = 0; i < delays.length; i++) {
-      const delay = delays[i] ?? 0;
-      // The fast cadence means many attempts; don't print a line for every one
-      // or the terminal floods. Always show the first few (so the dev sees the
-      // quick re-probe ramp), the last, and then a terse heartbeat every
-      // RETRY_LOG_EVERY attempts.
-      const isLast = i === delays.length - 1;
-      if (i < RETRY_RAMP_MS.length + 1 || isLast || (i + 1) % RETRY_LOG_EVERY === 0) {
-        print(`        retrying in ${Math.round(delay / 1000)}s (attempt ${i + 1}/${delays.length})…`);
-      }
-      await sleep(delay);
-      try {
-        return await probeClient.autoIdentity();
-      } catch (e2) {
-        if (isLast || !isUnreachable(e2)) throw e2;
-      }
-    }
-    throw err;
-  }
-}
 
 export function resolveNodeUrl(
   opts: Pick<InitOptions, "nodeUrl">,
@@ -314,24 +201,5 @@ export function resolveNodeUrl(
   return opts.nodeUrl ?? existing?.nodeUrl ?? DEFAULT_NODE_URL;
 }
 
-function isUnreachable(err: unknown): boolean {
-  return err instanceof BrainError && err.code === "service_unreachable";
-}
 
-// Option C gate: only reuse a saved userHash when the config carries
-// enough state (userHash + at least one schema hash) to look like a
-// completed init against this node. Insufficient state ⇒ the user is
-// genuinely stuck and should see the node's own recovery message.
-export function hasUsableExistingConfig(cfg: Config | null): cfg is Config {
-  if (!cfg) return false;
-  if (typeof cfg.userHash !== "string" || cfg.userHash.length === 0) return false;
-  return Object.keys(cfg.schemaHashes).length > 0;
-}
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-function defaultIsTty(): boolean {
-  return Boolean(process.stdin.isTTY);
-}

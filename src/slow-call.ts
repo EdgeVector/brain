@@ -110,13 +110,6 @@ export function subprocessMsSoFar(t: FetchTotals = totals): number {
   return sum;
 }
 
-/** Drop the accumulated spans. The helper budget is process-global because a
- * CLI invocation IS the process; tests that exercise the budget need to start
- * from zero, and there is no other way to get there in-process. */
-export function resetSubprocessTotals(): void {
-  totals.subprocess.length = 0;
-}
-
 /** Milliseconds of `spans` that fall inside the half-open window [from, to). */
 function overlapMs(spans: SubprocessSpan[], from: number, to: number): number {
   if (!(to > from)) return 0;
