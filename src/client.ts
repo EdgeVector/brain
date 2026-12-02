@@ -657,6 +657,10 @@ export function newNodeClient(opts: {
     verbose,
   ), fieldProfiles);
   const sdk = new LastDbClient(appId, sdkTransport);
+  const database = process.env.LASTDB_DATABASE_ID;
+  if (database !== undefined && !/^[0-9a-f]{64}$/.test(database)) {
+    throw new BrainError({ code: "invalid_database", message: "LASTDB_DATABASE_ID must be a 64-digit lowercase hexadecimal database ID." });
+  }
   const recordSchemas = new Map(ownedSchemas().flatMap(({ schema }) => [
     [schema.name, schema] as const,
     [`brain/${schema.name}`, schema] as const,
@@ -682,7 +686,8 @@ export function newNodeClient(opts: {
     if (reads.length === 0) return [];
     const out: ReadResult[] = [];
     for (let start = 0; start < reads.length; start += APP_READ_BATCH) {
-      const chunk = reads.slice(start, start + APP_READ_BATCH);
+      const page = reads.slice(start, start + APP_READ_BATCH);
+      const chunk = database === undefined ? page : page.map((item) => ({ ...item, database }));
       let results: ReadResult[] = [];
       // A read through a field whose key LastDB is still filling waits on the
       // node, then is refused with a retryable answer. Send it again.
@@ -711,7 +716,8 @@ export function newNodeClient(opts: {
     if (mutations.length === 0) return { written: 0, revisions: [] as string[] };
     try {
       verbose(`→ NODE POST /v1/write count=${mutations.length}`);
-      const written = await sdk.write(mutations);
+      const items = database === undefined ? mutations : mutations.map((item) => ({ ...item, database }));
+      const written = await sdk.write(items);
       if (written.status !== "applied") {
         // A node whose key may only propose answers `pending`: no record has changed.
         throw new BrainError({
