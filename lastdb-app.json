@@ -2324,8 +2324,7 @@
         "timeout_s": 30
       }
     ],
-    "post_install": [],
-    "requires": []
+    "post_install": []
   },
   "access": {
     "read": [
