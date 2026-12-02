@@ -1201,49 +1201,6 @@ const MCP_OPTIONS = {
   "claude-settings": { type: "string" },
 } as const;
 
-export const CLI_SPEC = {
-  init: INIT_OPTIONS,
-  design: DESIGN_OPTIONS,
-  task: TASK_OPTIONS,
-  // Every non-task type shares design's flag set (no --design parent link).
-  concept: DESIGN_OPTIONS,
-  preference: DESIGN_OPTIONS,
-  reference: DESIGN_OPTIONS,
-  agent: DESIGN_OPTIONS,
-  project: DESIGN_OPTIONS,
-  spike: DESIGN_OPTIONS,
-  sop: DESIGN_OPTIONS,
-  decision: DESIGN_OPTIONS,
-  put: PUT_OPTIONS,
-  append: APPEND_OPTIONS,
-  get: GET_OPTIONS,
-  list: LIST_OPTIONS,
-  which: WHICH_OPTIONS,
-  status: STATUS_OPTIONS,
-  tag: TAG_OPTIONS,
-  attach: ATTACH_OPTIONS,
-  attachments: ATTACHMENTS_OPTIONS,
-  detach: DETACH_OPTIONS,
-  attachment: ATTACHMENT_OPTIONS,
-  link: LINK_OPTIONS,
-  backlinks: BACKLINKS_OPTIONS,
-  graph: GRAPH_OPTIONS,
-  search: SEARCH_OPTIONS,
-  ask: ASK_OPTIONS,
-  find: FIND_OPTIONS,
-  gates: GATES_OPTIONS,
-  gate: GATE_OPTIONS,
-  doctor: DOCTOR_OPTIONS,
-  raw: EMPTY_OPTIONS,
-  delete: DELETE_OPTIONS,
-  "admin-snapshot": ADMIN_SNAPSHOT_OPTIONS,
-  index: INDEX_OPTIONS,
-  reindex: REINDEX_OPTIONS,
-  mcp: MCP_OPTIONS,
-  hook: EMPTY_OPTIONS,
-  help: EMPTY_OPTIONS,
-} as const satisfies Record<Command, Record<string, unknown>>;
-
 type Argv = string[];
 
 // Did the invocation ask for machine-readable output? `--json` is a

@@ -35,9 +35,6 @@ function parseMinApiVersion(value: unknown): number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
 }
 
-// Who is asking, for the NodeTooOldError message (`brain 0.8.1 needs …`).
-export const BRAIN_APP_LABEL = `brain ${pkg.version}`;
-
 function parseEnginesBun(spec: unknown): string {
   if (typeof spec === "string") {
     // Strip a leading range operator (>=, >, ^, ~, =, v) and surrounding

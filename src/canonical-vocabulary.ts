@@ -60,11 +60,6 @@ export function canonicalSchema(schema: SchemaDefinition): SchemaDefinition {
   return result as unknown as SchemaDefinition;
 }
 
-export function profilesFor(schema: SchemaDefinition, ids: string[]): FieldAliasProfiles {
-  const aliases = aliasesFor(schema);
-  return Object.fromEntries(ids.filter(Boolean).map((id) => [id, aliases]));
-}
-
 export function canonicalProfilesForHashes(hashes: Record<string,string>): FieldAliasProfiles {
   const profiles: FieldAliasProfiles = {};
   for (const entry of UNIQUE_SCHEMAS) {

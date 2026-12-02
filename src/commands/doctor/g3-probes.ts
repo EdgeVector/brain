@@ -11,6 +11,29 @@ import { querySearchPlane } from "../../search-plane.ts";
 import type { CheckResult, DoctorOptions } from "../doctor.ts";
 
 /**
+ * One search through the plane brain queries (LastSeek). The node has no search route of its own.
+ * Throws `lastseek_unavailable` when LastSeek cannot answer.
+ */
+async function searchThroughPlane(query: string): Promise<NativeIndexHit[]> {
+  const hits = await querySearchPlane({ query, k: 50, caller: "brain/doctor" });
+  if (hits === null) {
+    throw new BrainError({
+      code: "lastseek_unavailable",
+      message: "LastSeek could not answer: it is not installed, or its index for brain is not ready.",
+      hint: "Install LastSeek, run `brain index`, then check `lastseek status --app brain`.",
+    });
+  }
+  return hits.map((h) => ({
+    schema_name: h.schema_name,
+    field: "body",
+    key_value: { hash: h.key_hash, range: h.key_range },
+    value: h.text,
+    metadata: { score: h.score, match_type: "search-plane" },
+  }));
+}
+
+
+/**
  * Is semantic search end-to-end usable?
  *
  * This probe used to ask the node to run a search "so the node is forced to
@@ -39,7 +62,6 @@ export type EmbeddingProbeDeps = {
 };
 
 export async function runEmbeddingProbe(
-  node: NodeClient,
   verbose: Verbose | undefined,
   // Injected rather than reached for, so a test can present "no plane" without
   // mutating `process.env.HOME` / `LASTSEEK_DISABLE`. `bun test` shares one
@@ -92,75 +114,16 @@ export async function runEmbeddingProbe(
     };
   }
 
-  // No plane answered. Ask the node, purely to tell two very different causes
-  // apart in the message.
-  try {
-    const hits = await node.search("brain");
-    verbose?.(`embedding-runtime: node answered (${hits.length} hits)`);
-    return {
-      name: "embedding-runtime",
-      ok: true,
-      detail: "node in-process search answered the probe query",
-    };
-  } catch (err) {
-    if (err instanceof BrainError && err.code === "embedding_model_unavailable") {
-      return {
-        name: "embedding-runtime",
-        ok: false,
-        detail: stripDoctorTip(err.message),
-        fix:
-          err.hint ??
-          "run `lastseek status --app brain` to inspect the semantic index",
-      };
-    }
-    // 503 / 404 from this route — the node is CORRECT and there is simply no
-    // plane installed. One honest finding, and the fix is to install a plane,
-    // not to touch the node.
-    //
-    // Matched on STATUS, not on the body. Mini answers with the plain text
-    // `search_plane_required: in-process native index removed; use the Search
-    // app plane`, but `mapNodeError` does not lift a non-JSON body into the
-    // message — the message brain actually sees is just
-    // "Node /api/app/search returned HTTP 503." So a body regex here would
-    // never fire, which is precisely how the old generic branch ended up
-    // reporting a healthy host as FAIL. The regex is kept only for the day the
-    // body does come through.
-    //
-    // A transient overload would also be a 503, and that is acceptable: the
-    // plane probe above has already run, so reaching here means nothing
-    // answered either way, and "install or repair a plane" is the right
-    // instruction in both cases.
-    const retired =
-      err instanceof BrainError &&
-      (err.code === "node_http_404" ||
-        err.code === "node_http_503" ||
-        /search_plane_required/.test(errMsg(err)));
-    if (retired) {
-      // WARN, not FAIL — and that distinction is the pre-existing contract for
-      // the 404 case, which was right and which this now extends to 503.
-      //
-      // Reaching here means no plane answered, so semantic recall is gone. But
-      // brain is not broken: `ask`/`search` fall back to BM25 keyword rescue, a
-      // real if worse capability. FAIL should mean "this does not work", and
-      // over-claiming it here would make `doctor` red on every keyword-only
-      // host — the same always-red uselessness this whole change is undoing,
-      // just pointed the other way.
-      return {
-        name: "embedding-runtime",
-        ok: true,
-        tag: "WARN",
-        detail:
-          "no semantic search plane answered — the node's in-process index is retired by design, so brain search will use local keyword fallback",
-        fix: "install LastSeek (`lastdb app upgrade lastseek`), then run `brain index`. Inspect it with `lastseek status --app brain`",
-      };
-    }
-    return {
-      name: "embedding-runtime",
-      ok: false,
-      detail: stripDoctorTip(errMsg(err)),
-      fix: "check the node log; the Search app route is rejecting the probe query",
-    };
-  }
+  // No plane answered. Brain has no semantic search of its own: `brain search` and
+  // `brain ask` fall back to keyword matches, and `brain find` needs LastSeek.
+  return {
+    name: "embedding-runtime",
+    ok: true,
+    tag: "WARN",
+    detail:
+      "no semantic search plane answered: LastSeek is not installed or cannot answer, so brain search uses its keyword fallback and brain find cannot run",
+    fix: "install LastSeek (`lastdb app upgrade lastseek`), then run `brain index`. Inspect it with `lastseek status --app brain`",
+  };
 }
 
 // G3a — freshness probe. Five trials of put → search; each trial passes
@@ -228,7 +191,7 @@ export async function runFreshnessProbe(
 
       let hits: NativeIndexHit[];
       try {
-        hits = await node.search(marker);
+        hits = await searchThroughPlane(marker);
       } catch (err) {
         // The native-index search endpoint can fail independently of the
         // write path (e.g. node's embedding model.onnx is missing). Capture
@@ -356,7 +319,7 @@ export async function runPollutionProbe(
 
   let hits: NativeIndexHit[];
   try {
-    hits = await node.search(query);
+    hits = await searchThroughPlane(query);
   } catch (err) {
     return {
       name: "pollution-probe",

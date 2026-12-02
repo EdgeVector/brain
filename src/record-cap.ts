@@ -53,11 +53,6 @@ export function recordBytes(fields: Record<string, unknown>): number {
   return total + 2 * Math.max(0, count - 1);
 }
 
-/** True when a record that holds `fields` is over the budget. */
-export function overRecordBudget(fields: Record<string, unknown>): boolean {
-  return recordBytes(fields) > RECORD_BUDGET_BYTES;
-}
-
 /** One sentence that names the record, its estimated size, the budget, and the cap. */
 export function recordBudgetMessage(what: string, bytes: number): string {
   return (

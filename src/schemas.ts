@@ -1387,10 +1387,6 @@ export const RECORD_PURPOSES: Record<RecordType, string> = Object.fromEntries(
   ]),
 ) as Record<RecordType, string>;
 
-export function purposeFor(type: RecordType): string {
-  return RECORD_PURPOSES[type];
-}
-
 export function recordStatusLines(): string {
   return RECORD_TYPES.map(
     (type) => `${type} = ${RECORDS[type].statuses.join("|")}`,
@@ -1476,12 +1472,4 @@ export function statusValuesFor(type: RecordType): readonly string[] {
 
 export function isValidStatus(type: RecordType, status: string): boolean {
   return (RECORDS[type].statuses as readonly string[]).includes(status);
-}
-
-export function defaultStatusFor(type: RecordType): string {
-  return RECORDS[type].defaultStatus;
-}
-
-export function schemaFor(type: RecordType): AddSchemaRequest {
-  return RECORDS[type].schema;
 }

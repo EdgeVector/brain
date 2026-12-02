@@ -8,9 +8,7 @@ import {
   BrainError,
   QUERY_PAGE_LIMIT,
   QUERY_PAGE_SIZE,
-  isLoopbackNodeUrl,
 } from "./client.ts";
-import { newSearchClientFromCfg } from "./write-context.ts";
 import { keyPage, viaName } from "./multi-key.ts";
 import type { Config } from "./config.ts";
 import {
@@ -1204,137 +1202,6 @@ export async function verifyRecordVisible(
   );
 }
 
-// Vector-index visibility check for the WRITE confirmation path (MCP
-// `brain_put` only — see mcp/server.ts). `verifyRecordVisible` above proves
-// the row is visible to a keyed read (the record-list / BM25 surface that
-// `ask` and `list` read), but it says NOTHING about the NATIVE (vector) index
-// that `brain_search` and `ask`'s vector leg read: fold_db indexes the
-// embedding asynchronously AFTER the mutation returns, so a tight
-// put→search in one warm process (the MCP-agent loop) lands inside a
-// sub-second-to-~1s window where the row is record-list-visible but NOT yet
-// in the vector index, and `brain_search` returns every OTHER record except
-// the one just written. We close that window at the confirmation layer:
-// after the put's `verifyRecordVisible` passes, poll the native index until
-// the slug appears among the hits for a probe query (the record's own
-// title/slug text, scoped to its schema hash) on a SHORT bounded budget.
-//
-// Returns true once the slug is STABLY in the index — see the consecutive-hit
-// rule below — false if the budget is spent without confirming stability (the
-// caller reports `indexPending: true` — an honest "your write landed but the
-// vector index hasn't caught up yet" signal — and never fails the write).
-// Distinct, tighter budget than the record-list retry: the vector index lags by
-// a known sub-second window, so a few quick attempts cover the common case
-// without adding noticeable latency to a put that has already confirmed
-// record-list visibility. Errors from the probe are swallowed (treated as "not
-// yet visible" for that attempt) — a flaky search must never fail or block a
-// write that already persisted.
-//
-// CONSECUTIVE-HIT RULE (this is the read-after-write honesty fix): fold_db's
-// native-index visibility FLICKERS during the post-mutation indexing window —
-// the slug can surface on one probe and then be MISSING on the very next call.
-// So a single positive probe is NOT proof the record is stably queryable; the
-// old "return on the first hit" criterion made `indexPending: false` a false
-// positive (the agent's `put` → immediate `search` loop dropped just-written
-// records 6/6 in dogfood run 76, 2026-06-19). We now require the slug to appear
-// on `consecutiveHits` probes IN A ROW (default 2) before declaring it visible;
-// any miss resets the streak. Only a stable streak — the same signal a real
-// user's next `search` will hit — clears `indexPending`. The budget is sized so
-// the common warm case (index caught up) still confirms sub-second: the first
-// probe + one confirming probe, no backoff burned until propagation actually
-// lags.
-export const VECTOR_INDEX_VERIFY_ATTEMPTS = 6;
-export const VECTOR_INDEX_VERIFY_BACKOFF_MS = 350;
-// Consecutive positive probes required to call the slug stably visible.
-export const VECTOR_INDEX_VERIFY_CONSECUTIVE = 2;
-
-export async function verifyVectorIndexed(
-  node: NodeClient,
-  schemaHash: string,
-  slug: string,
-  query: string,
-  options?: ReadRetryOptions,
-): Promise<boolean> {
-  const maxAttempts = options?.maxAttempts ?? VECTOR_INDEX_VERIFY_ATTEMPTS;
-  const ceilingMs = options?.backoffMs ?? VECTOR_INDEX_VERIFY_BACKOFF_MS;
-  const needConsecutive = Math.max(1, options?.consecutiveHits ?? VECTOR_INDEX_VERIFY_CONSECUTIVE);
-  const sleep = options?.sleep ?? defaultSleep;
-
-  // Dedicated loop (not `withReadRetry`, whose isHit stops at the FIRST hit):
-  // we need a running streak of consecutive hits, with any miss resetting it.
-  let streak = 0;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    // Back off only after a MISS. While the hit streak is alive the index has
-    // already proven it can answer, so the confirming probe(s) fire
-    // back-to-back — the warm path (index caught up) pays ZERO sleeps. A miss
-    // is the only evidence propagation actually lags, and it both resets the
-    // streak and re-arms the backoff for the next probe.
-    const wait = streak > 0 ? 0 : computeBackoffMs(attempt, ceilingMs);
-    if (wait > 0) await sleep(wait);
-    let hit = false;
-    try {
-      const hits = await node.search(query, { schemas: [schemaHash] });
-      hit = hits.some((h) => h.key_value?.hash === slug);
-    } catch {
-      // A flaky/unavailable native index must not fail a persisted write —
-      // treat the probe error as a miss (resets the streak) so the loop either
-      // recovers into a fresh streak or times out into the honest
-      // `indexPending` signal.
-      hit = false;
-    }
-    streak = hit ? streak + 1 : 0;
-    if (streak >= needConsecutive) return true;
-  }
-  return false;
-}
-
-// CLI write-path read-after-write confirmation, shared by `putCmd` and
-// `recordNew`. After the write's record-list verify-read passes, confirm the
-// record also landed in the NATIVE (vector) index that `brain search` reads —
-// closing the same put→search window the MCP path closes (mcp/server.ts), so a
-// human's first `brain search` after their first create returns the record.
-//
-// Returns `indexPending`: false once the slug is in the vector index, true if
-// the bounded budget is spent without seeing it (the caller appends an honest
-// "index still catching up" note). NEVER throws — a flaky/unreachable native
-// index, or a non-loopback / remote node, must not fail or block a write that
-// already persisted. Specifically:
-//   - Non-loopback node → returns false (not pending). The lag only matters for
-//     a tight LOCAL create→search; over a remote node the extra round-trips
-//     aren't worth it, so we report "indexed" rather than nagging the user.
-//   - Any probe/transport error → swallowed exactly like the MCP path; treated
-//     as "not yet visible" (indexPending: true) so the honest note appears
-//     rather than a thrown error on a write that already succeeded.
-//
-// `options` threads the same tunables the record-list verify uses, so tests can
-// pin the attempt count and inject a no-op sleep (see put.test.ts).
-export async function confirmVectorIndexed(
-  cfg: Config,
-  type: RecordType,
-  slug: string,
-  title: string,
-  options?: ReadRetryOptions,
-): Promise<{ indexPending: boolean }> {
-  // Gate to local-node writes — the vector-index lag is only a paper cut for a
-  // tight local create→search; keep remote writes cheap (no extra round-trips).
-  if (!isLoopbackNodeUrl(cfg.nodeUrl)) return { indexPending: false };
-  try {
-    // Capability-aware: the confirmation probe calls `/api/app/search`, which
-    // LastDB 0.22.4 gates on a held capability. The write that just ran already
-    // cached the grant, so this replays it best-effort (a miss degrades to
-    // indexPending, never throws — same swallow as before).
-    const node = newSearchClientFromCfg(cfg).node;
-    const schemaHash = schemaHashFor(type, cfg);
-    const probe = title.trim() || slug;
-    const visible = await verifyVectorIndexed(node, schemaHash, slug, probe, options);
-    return { indexPending: !visible };
-  } catch {
-    // A confirmation-probe failure (config/transport) must never fail a write
-    // that already persisted — report the index as pending so the user knows
-    // an immediate `brain search` may miss it and to retry shortly.
-    return { indexPending: true };
-  }
-}
-
 // Batch hydrate for the SEARCH resolver. `brain search` resolves N deduped
 // hits to their full records; pre-fix it called `findBySlug` once per hit,
 // and that helper fetches the WHOLE schema page (`listRecords` →
@@ -1400,51 +1267,6 @@ export async function hydrateSchemaBySlug(
     });
   }
   return bySlug;
-}
-
-// Reverse-direction lookup: live (non-tombstoned) tasks whose `design_slug`
-// matches the given parent. A populated task page is authoritative (return the
-// filtered slice with no retry, even if zero rows match); only an EMPTY task
-// page retries (capped at `EMPTY_PAGE_RETRY_ATTEMPTS`) to ride out the
-// saturated-daemon empty-result flake. Without that cap, every
-// `brain get <design>` on a fresh node — where the task schema page is
-// legitimately empty until its first task lands — would burn the full 5×250 ms
-// read-retry budget just to confirm "no children".
-/**
- * A child-task lookup that can report the projection as UNAVAILABLE instead of
- * throwing — three states, not two.
- *
- * `{ tasks: [] }` means "this design has no children" and is a fact.
- * `{ unavailable }` means "we could not find out", which is NOT the same fact
- * and must never render as `(none)`. Collapsing the two is how a broken
- * projection turns into a confident wrong answer.
- */
-export type ChildTasksLookup =
-  | { status: "ok"; tasks: BrainRecord[] }
-  | { status: "unavailable"; reason: string; hint?: string };
-
-/**
- * Display-path variant of [`findChildTasksByDesign`].
- *
- * Identical except that the registered-but-unmigrated index condition is
- * returned as `unavailable` rather than thrown. Use this ONLY where the child
- * list is being shown to a human; anything whose correctness depends on seeing
- * every child (the delete cascade guard) must keep using the throwing form, or
- * a design could be deleted because its children were invisible.
- *
- * Every other error still propagates — an unavailable projection is a specific,
- * recognised condition, not a blanket catch.
- */
-export async function findChildTasksByDesignForDisplay(
-  node: NodeClient,
-  designSlug: string,
-  cfg: ListRecordsCfg,
-  options?: ReadRetryOptions,
-): Promise<ChildTasksLookup> {
-  return {
-    status: "ok",
-    tasks: await findChildTasksByDesign(node, designSlug, cfg, options),
-  };
 }
 
 export async function findChildTasksByDesign(
@@ -1990,23 +1812,6 @@ export function typeHintFromSlug(slug: string): RecordType | null {
     if (s.startsWith(prefix) && s.length > prefix.length) return type;
   }
   return null;
-}
-
-// Shared "newest first, then slug ascending" record comparator. Both
-// `brain get` (sorting a design's child tasks) and `brain list` (sorting
-// the global sweep) need the same updated_at-desc + slug-asc ordering — the
-// `list` sort additionally splits ties by `type` because (type, slug) is
-// globally unique, but the date and final slug comparisons are identical.
-// Standardized on `localeCompare` for the slug tie-break — slugs are
-// kebab-case ASCII, so the result matches a plain `<`/`>` compare for any
-// in-repo input. The function operates on bare records; callers wrapping
-// records in `{type, record}` adapt at the call site (see `listCmd`).
-export function compareByUpdatedThenSlug(
-  a: BrainRecord,
-  b: BrainRecord,
-): number {
-  const ts = Date.parse(b.updated_at) - Date.parse(a.updated_at);
-  return ts !== 0 ? ts : a.slug.localeCompare(b.slug);
 }
 
 export function validateSlug(slug: string): void {

@@ -13,13 +13,7 @@ import { formatTable, resolvePrintSinks } from "../format.ts";
 import { HEAD_RANGE } from "../list-page.ts";
 import { namedRecordPage } from "../named-records.ts";
 import {
-  completeKeyTags,
-  isSchemaNotFoundReadError,
   isTombstoned,
-  listRecordKeys,
-  missingSchemaHashReadNote,
-  resolveTypeFilter,
-  schemaHashFor,
   type BrainRecord,
   type RecordKey,
 } from "../record.ts";
@@ -445,51 +439,6 @@ export function matchesListFilters(
   return true;
 }
 
-// Key-only walk: slug, tombstone, and updated_at via `listRecordKeys`.
-// Tombstones are already dropped by that read.
-export async function resolveListKeyEntries(
-  node: NodeClient,
-  opts: Pick<
-    ListOptions,
-    "cfg" | "type" | "status" | "tag" | "verbose" | "printErr" | "onSkippedTypes"
-  >,
-): Promise<Array<{ type: RecordType; key: RecordKey }>> {
-  const { activeTypes: types } = resolveTypeFilter(
-    opts.type ? [opts.type] : undefined,
-    opts.cfg,
-    (skipped) => {
-      opts.onSkippedTypes?.(skipped);
-      opts.printErr?.(missingSchemaHashReadNote(skipped, "listing the rest"));
-    },
-  );
-
-  const acc: Array<{ type: RecordType; key: RecordKey }> = [];
-  for (const t of types) {
-    let keys: RecordKey[];
-    try {
-      keys = await listRecordKeys(
-        node,
-        t,
-        schemaHashFor(t, opts.cfg),
-        opts.cfg,
-      );
-    } catch (err) {
-      if (isSchemaNotFoundReadError(err)) {
-        opts.onSkippedTypes?.([t]);
-        opts.printErr?.(missingSchemaHashReadNote([t], "listing the rest"));
-        continue;
-      }
-      throw err;
-    }
-    // A `--tag` filter or count over keys needs each record's WHOLE tags, and a
-    // keys-only list row keeps only a bounded subset. Complete those keys first
-    // (one batched product read), so a count never excludes such a record.
-    if (opts.tag) keys = await completeKeyTags(node, t, opts.cfg, keys);
-    for (const k of keys) acc.push({ type: t, key: k });
-  }
-  return acc;
-}
-
 // Key-based counterpart to `matchesListFilters` — same status/tag/
 // updatedSinceMs semantics, minus the `isTombstoned` check (tombstones are
 // already dropped by `listRecordKeys`). Used by both the `--count` fast path
@@ -519,22 +468,4 @@ export function matchesListKeyFilters(
     return false;
   }
   return true;
-}
-
-// Same (updated_at desc, then type asc, then slug asc) ordering the old
-// record-based sort used, now over `RecordKey` so `listCmd` can sort before
-// ever fetching a body. Shares its (updated_at desc, slug asc) edges with
-// `compareByUpdatedThenSlug`; the type tie-break is unique to `list` (a
-// global sweep across types) so it's injected first here.
-export function compareRecordKeysByUpdatedThenSlug(
-  a: RecordKey,
-  b: RecordKey,
-): number {
-  if (a.type !== b.type) {
-    const d = Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
-    if (d !== 0) return d;
-    return a.type < b.type ? -1 : 1;
-  }
-  const ts = Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
-  return ts !== 0 ? ts : a.slug.localeCompare(b.slug);
 }

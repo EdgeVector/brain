@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { BrainError, readPointGroups, type BatchMutationOp, type NodeClient, type QueryRow } from "./client.ts";
-import { countAfterDelta, parseListCount } from "./count-state.ts";
 import { edgeRange, extractGraphEdges, type GraphEdge } from "./graph-edge.ts";
 import { utf8Head } from "./index-payload.ts";
 import { parseSpillMarker } from "./body-spill.ts";
@@ -13,7 +12,6 @@ import {
   BRAIN_LIST_PAGE_SCHEMA_KEY,
   BRAIN_TOKEN_SET_SCHEMA_KEY,
   BRAIN_TYPE_DIRECTORY_SCHEMA_KEY,
-  BRAIN_LIST_COUNT_SCHEMA_KEY,
   type RecordType,
 } from "./schemas.ts";
 
@@ -1668,112 +1666,6 @@ function headWrite(head: HeadCommit, raw: string | null, page: PageBody, symptom
   };
 }
 
-export async function commitKeywordHeads(
-  node: NodeClient,
-  heads: readonly HeadCommit[],
-  tokenSet: DeferredTokenSet | null,
-): Promise<string[]> {
-  const details: string[] = [];
-  const failedRemove = new Set<string>();
-  await Promise.all(heads.map(async (head) => {
-    const first = await casHead(node, head);
-    let applied = first === "applied";
-    if (first === "conflict") {
-      const raw = await readOnePage(node, head.schemaHash, head.keyHash, head.keyRange);
-      let write: HeadCommit | null = null;
-      let note: string | null = null;
-      if (head.replay.kind === "keyword") {
-        const replay = head.replay;
-        const cards = parseKeywordCards(raw, true);
-        const placed = nextKeywordCards(cards, replay.type, replay.slug, replay.weight);
-        if (placed === "saturated") {
-          if (!details.includes("keyword cap")) details.push("keyword cap");
-        } else if (placed === "full") {
-          note = "keyword page";
-        } else if (placed !== "same") {
-          if (placed.length === 0) {
-            if (raw !== null) {
-              write = {
-                ...head,
-                mutationType: "delete",
-                fields: {},
-                expected: { type: "value", field: "blp_page", value: raw },
-              };
-            }
-          } else if (raw !== JSON.stringify({ cards: placed })) {
-            const existed = raw !== null;
-            const json = JSON.stringify({ cards: placed });
-            write = {
-              ...head,
-              mutationType: existed ? "update" : "create",
-              fields: { blp_h: head.keyHash, blp_r: head.keyRange, blp_page: json },
-              expected: existed
-                ? { type: "value", field: "blp_page", value: raw }
-                : { type: "absent", field: "blp_page" },
-            };
-          }
-        }
-      }
-      if (note) notePartial(details, note);
-      if (!write) {
-        applied = note === null;
-      } else {
-        const second = await casHead(node, write);
-        applied = second === "applied";
-        if (!applied) notePartial(details, "keyword conflict");
-      }
-    } else if (first === "error") {
-      notePartial(details, "keyword conflict");
-    }
-    if (!applied && head.replay.kind === "keyword" && head.replay.weight === null) {
-      const token = head.keyHash.startsWith("kw#") ? head.keyHash.slice(3) : "";
-      if (token.length > 0) failedRemove.add(token);
-    }
-  }));
-  if (tokenSet) {
-    // A failed remove stays in the set. Put it first so a later cap keeps it.
-    const names = [...failedRemove];
-    for (const token of tokenSet.nextNames) {
-      if (!names.includes(token)) names.push(token);
-    }
-    if (names.length > POSTING_CAP) notePartial(details, "token cap");
-    try {
-      if (names.length === 0) {
-        if (tokenSet.existed) {
-          await node.deleteRecord({
-            schemaHash: tokenSet.schemaHash,
-            keyHash: tokenSet.keyHash,
-            keyRange: HEAD_RANGE,
-          });
-        }
-      } else {
-        const json = JSON.stringify(names);
-        if (!tokenSet.existed || tokenSet.stored !== json) {
-          const fields = { bts_h: tokenSet.keyHash, bts_r: HEAD_RANGE, bts_tokens: json };
-          if (tokenSet.existed) {
-            await node.updateRecord({
-              schemaHash: tokenSet.schemaHash,
-              fields,
-              keyHash: tokenSet.keyHash,
-              keyRange: HEAD_RANGE,
-            });
-          } else {
-            await node.createRecord({
-              schemaHash: tokenSet.schemaHash,
-              fields,
-              keyHash: tokenSet.keyHash,
-              keyRange: HEAD_RANGE,
-            });
-          }
-        }
-      }
-    } catch {
-      notePartial(details, "token set");
-    }
-  }
-  return details;
-}
-
 function rebuildHead(
   head: HeadCommit,
   raw: string | null,
@@ -2049,85 +1941,6 @@ export async function writeCount(
   } catch {
     return false;
   }
-}
-
-export async function adjustListCounts(
-  node: NodeClient,
-  cfg: SchemaCfg,
-  type: RecordType,
-  delta: 1 | -1,
-): Promise<"ok" | "unconfirmed" | "skipped"> {
-  const schemaHash = schemaOf(cfg, BRAIN_LIST_COUNT_SCHEMA_KEY);
-  if (schemaHash.length === 0) return "skipped";
-  const hashes = ["all", type];
-  let rows: QueryRow[] = [];
-  try {
-    if (node.queryByKeys) {
-      rows = await node.queryByKeys({
-        schemaHash,
-        fields: ["bln_h", "bln_n"],
-        keys: hashes.map((hash) => ({ hash })),
-      });
-    } else {
-      rows = await readExact(
-        node,
-        schemaHash,
-        ["bln_h", "bln_n"],
-        hashes.map((hash) => ({ hash, range: "" })),
-      );
-    }
-  } catch {
-    return "unconfirmed";
-  }
-  let unconfirmed = false;
-  for (const hash of hashes) {
-    const row = rows.find((item) => (item.key?.hash ?? rowField(item, "bln_h")) === hash);
-    if (row && typeof row.fields?.bln_n !== "string") {
-      unconfirmed = true;
-      continue;
-    }
-    const raw = row ? rowField(row, "bln_n") : null;
-    const state = parseListCount(raw);
-    if (raw !== null && state === null) {
-      unconfirmed = true;
-      continue;
-    }
-    const existed = state !== null;
-    if (!existed && delta < 0) continue;
-    const next = countAfterDelta(raw, delta);
-    if (next === null) {
-      unconfirmed = true;
-      continue;
-    }
-    let applied = await writeCount(node, schemaHash, hash, existed ? raw : null, next);
-    if (!applied) {
-      let again: string | null;
-      try {
-        again = await readCount(node, schemaHash, hash);
-      } catch {
-        unconfirmed = true;
-        continue;
-      }
-      if (again !== null && parseListCount(again) === null) {
-        unconfirmed = true;
-        continue;
-      }
-      const retry = countAfterDelta(again, delta);
-      if (retry === null) {
-        unconfirmed = true;
-        continue;
-      }
-      applied = await writeCount(
-        node,
-        schemaHash,
-        hash,
-        again,
-        retry,
-      );
-    }
-    if (!applied) unconfirmed = true;
-  }
-  return unconfirmed ? "unconfirmed" : "ok";
 }
 
 export async function rankKeywordQuery(opts: {
