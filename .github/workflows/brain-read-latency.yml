@@ -24,6 +24,8 @@ concurrency:
 env:
   APP_BEFORE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
   APP_AFTER: ${{ github.event.pull_request.head.sha || github.sha }}
+  # The artifact check compares the upload with this revision, not with the merge commit of a pull request.
+  CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
   build:
     runs-on: ubuntu-24.04
