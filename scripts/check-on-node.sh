@@ -22,7 +22,7 @@ at() {
   shift
   BRAIN_CHECK_NOW="$when" bun --preload ./scripts/check-clock.ts src/cli.ts "$@"
 }
-brain() { bun src/cli.ts "$@"; }
+brain() { ./bin/registry-brain "$@"; }
 # Compare one value with the expected text.
 expect() { [ "$2" = "$3" ] || fail "$1: expected '$3', got '$2'"; }
 
