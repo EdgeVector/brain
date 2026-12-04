@@ -23,6 +23,8 @@ echo "== typecheck =="
 bun run typecheck
 
 echo "== manifest (no named alternate key; exact marked fields) =="
+python3 scripts/check-app-versioning.py
+node --check scripts/capture-on-node.mjs
 want_version="$(jq -r .version package.json)"
 jq -e --arg version "$want_version" '
   def newest: {"alternate_key": {"order_by": [{"field": "knowledge_record_updated_at", "order": "largest_first"}]}};

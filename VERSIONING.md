@@ -1,0 +1,81 @@
+# Brain versioning
+
+Brain follows the [LastDB app versioning policy](https://github.com/EdgeVector/lastdb/blob/main/docs/app-versioning.md).
+
+Brain 1.0.0 establishes the stable contract below. It preserves the behavior,
+records and configuration of 0.13.1; it performs no data conversion and adds no
+runtime, SDK or required-app dependency. Its MCP schema declaration is corrected
+to describe the metadata those records already returned, so a standards client
+can validate them without changing the response values.
+
+## Release numbers
+
+- **MAJOR** changes an existing public contract incompatibly: CLI commands or
+  flags, exit behavior, JSON or MCP input/output, configuration, persisted
+  records, schema identities, keys, or required dependency/runtime support.
+- **MINOR** adds a compatible feature. Existing inputs and data must keep their
+  meaning. New optional JSON fields and new commands or MCP tools can qualify
+  when existing consumers continue to work.
+- **PATCH** fixes behavior or documentation while preserving that contract.
+
+Before 1.0, Brain's 0.x minor releases could change experimental contracts.
+Historical version numbers are not a measure of age or adoption. Stable major
+versions commit to compatibility; they do not permit data loss. A format
+change needs an explicit, complete conversion and recovery plan even in a major
+release. Never infer a safe conversion from matching field names or values.
+
+The package and signed registry manifest carry the same version. CLI and MCP
+version metadata derive from `package.json`; an existing source-checkout suffix
+may identify the commit. Registry channels remain an independent distribution
+choice. A `stable` channel does not turn a 0.x app into a stable public contract.
+
+## Stable public contract
+
+The starting point is the accepted 0.13.1 source
+`f2da07347ac4ef57bd23fc26ee10fa8363dc0c7c`, with these supported surfaces:
+
+| Surface | Compatibility promise |
+| --- | --- |
+| CLI | Keep the commands, subcommands, flags, aliases, defaults and input validation exposed by `brain help` and `brain help <command>`. Keep success, usage-error and operational-error exit behavior. Human progress text is descriptive; scripts use the documented JSON or field projection. |
+| CLI JSON | Preserve each command's existing object, array or page envelope, field names, value types, meaning and error codes. In `--json` mode, keep stdout parseable and place diagnostics on stderr. Optional fields remain conditional. |
+| MCP | Keep `brain_search`, `brain_ask`, `brain_find`, `brain_get`, `brain_list`, `brain_backlinks`, `brain_put`, `brain_status`, `brain_append`, `brain_tag`, `brain_delete` and `brain_link`, their declared input aliases and defaults, and their structured output/error envelopes. Initialization and tool discovery remain available before configuration exists; configuration errors are reported when a tool needs it. |
+| Records | Preserve the ten record types, their fields and status meanings, per-type slug identity, timestamps, full-body reads, append semantics, shrink protection, links and attachment bytes/pointers. Mutations use the resolved primary identity and retain unrelated fields. |
+| Storage | Preserve every owned schema, canonical identity and field map in `lastdb-app.json`, record-key order, marked alternate fields, list pages, cursor meaning, body/chunk records and native file pointers. Field-definition reuse does not share record values. |
+| Configuration | Keep `configVersion: 4`, `storageModel: multi-key-v1`, schema addresses/identities and field aliases readable. Keep `BRAIN_CONFIG` precedence, launcher-provided `LASTDB_APP_DATA`, and SDK socket selection through `LASTDB_SOCKET_PATH` or `LASTDB_HOME`. Do not silently replace another configuration or initialize a different node. |
+| Dependencies | Keep the required app dependency map empty. Bun 1.3.10 and LastDB API 52 remain the declared minimums. LastSeek remains optional: `search` and `ask` use bounded keyword-head fallback when it is absent or not ready; `find` and explicit index operations report that they need it. |
+
+The contract includes supported argument aliases such as `-n`/`--limit`,
+`--expand`/`--llm`, the accepted `--no-llm` no-op, MCP `query`/`question`, and
+MCP append's `chunk`/`text`/`body` inputs and file/base64 forms. Removing an alias
+is a breaking change even when the canonical spelling stays available.
+
+`get` and its MCP equivalent share the existing record shape, including body,
+timestamps and conditional relationship/body-window metadata. `list` returns a
+page envelope (`items`, `total`, `truncated`, optional `next_page`) or its
+existing count/miss envelope. List and search results are bounded samples,
+not a census. Cursors are opaque to callers; a compatible release must keep
+already issued supported cursors usable within their documented scope.
+
+Rank scores, result membership as data changes, timing, progress text, source
+paths, generated identities and opaque cursor bytes are not fixed values.
+Changes to their documented meaning or bounds can still break compatibility.
+`raw` preserves Brain's method/path/body forwarding and exit behavior; the
+target LastDB API owns its response contract. Undocumented internal TypeScript
+imports are not a separate supported library API.
+
+## Qualifying 1.0.0
+
+The required CI operation uses one generated LastDB session and Brain
+configuration. It writes records with exact 0.13.1 source, activates the
+candidate, reads and updates that preserved data, reopens the same session, and
+captures normal CLI and MCP metadata/results. Review the captured record/body
+and attachment digests, configuration/schema/alias metadata, CLI/MCP versions
+and owned cleanup before publishing 1.0.0. These are real app operations with
+manual review, not a fixture or assertion suite.
+
+The promotion leaves the SDK lock, schema/access definitions, key layouts,
+install instructions and required dependencies unchanged. The accompanying MCP
+declaration repair preserves existing CLI/MCP response values and validates the
+original failing standards-client read on the candidate. The old source's MCP
+error remains visible as baseline evidence. Open material correctness or
+data-loss defects block promotion.

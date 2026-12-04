@@ -1,6 +1,6 @@
 {
   "app_id": "brain",
-  "version": "0.13.1",
+  "version": "1.0.0",
   "source": "https://github.com/EdgeVector/brain.git",
   "metadata": {
     "display_name": "Brain",
