@@ -1,6 +1,6 @@
 {
   "app_id": "brain",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "source": "https://github.com/EdgeVector/brain.git",
   "metadata": {
     "display_name": "Brain",
@@ -11,7 +11,7 @@
     "runtime": "bun",
     "entrypoint": "src/cli.ts"
   },
-  "dependencies": [],
+  "dependencies": {},
   "schemas": [
     {
       "name": "Design",
