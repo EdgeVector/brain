@@ -116,6 +116,8 @@ try {
     await client.connect(transport);
     ownedPid = transport.pid;
     const tools = await client.listTools();
+    report.mcp = { server: client.getServerVersion(), tools };
+    save();
     const get = await client.callTool({ name: "brain_get", arguments: { slug: state.slug,
       type: "concept", body_limit: 100_000 } });
     report.mcp = { server: client.getServerVersion(), tools,
@@ -146,7 +148,11 @@ try {
   save();
   console.log(`Captured ${phase} CLI/MCP operations and owned MCP cleanup for manual review.`);
 } catch (error) {
-  report.failure = { type: error.constructor.name, operation_failed: true };
+  report.failure = { type: error.constructor.name, operation_failed: true,
+    ...(typeof error.code === "number" ? { code: error.code } : {}),
+    ...(error.constructor.name === "McpError" ? {
+      protocol_diagnostic: error.message.replace(/https?:\/\/\S+/g, "[URL omitted]").slice(0, 1000),
+    } : {}) };
   save();
   throw new Error(`Brain ${phase} capture failed; inspect its curated CI artifact`, { cause: undefined });
 }
