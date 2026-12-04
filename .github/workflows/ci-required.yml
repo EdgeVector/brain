@@ -26,6 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - uses: oven-sh/setup-bun@v2
         with:
           # Pin avoids setup-bun's GitHub API lookup for "latest".
@@ -48,26 +52,101 @@ jobs:
       - uses: EdgeVector/.github/lastdb-node@4f80ca8c3d0af6da9403b8a8743d8eaa94de2267
         with:
           start: "false"
+      - name: Select the one generated Brain configuration
+        id: operation_root
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / "brain-operation"
+          root.mkdir(mode=0o700)
+          info = root.stat()
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"device={info.st_dev}\ninode={info.st_ino}\n")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write(f"BRAIN_OPERATION_ROOT={root}\nLASTSEEK_BIN={root}/absent-lastseek\n")
+          PY
       - name: Start a node with lastdb dev
         run: lastdb dev up --json
-      - name: Install the app from this checkout on the node
-        run: lastdb dev install owner "$PWD"
+      - name: Retain exact previous and candidate app sources
+        run: |
+          set -euo pipefail
+          git init --quiet "$BRAIN_OPERATION_ROOT/previous-source"
+          git -C "$BRAIN_OPERATION_ROOT/previous-source" remote add origin https://github.com/EdgeVector/brain.git
+          git -C "$BRAIN_OPERATION_ROOT/previous-source" fetch --quiet --depth 1 origin f2da07347ac4ef57bd23fc26ee10fa8363dc0c7c
+          git -C "$BRAIN_OPERATION_ROOT/previous-source" checkout --quiet --detach FETCH_HEAD
+          git clone --quiet --no-hardlinks "$PWD" "$BRAIN_OPERATION_ROOT/registry-source"
+          test "$(git -C "$BRAIN_OPERATION_ROOT/previous-source" rev-parse HEAD)" = f2da07347ac4ef57bd23fc26ee10fa8363dc0c7c
+          test "$(git -C "$BRAIN_OPERATION_ROOT/registry-source" rev-parse HEAD)" = "$(git rev-parse HEAD)"
+          printf 'Previous source: %s\nCandidate source: %s\n' \
+            f2da07347ac4ef57bd23fc26ee10fa8363dc0c7c "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install the previous app on the generated node
+        run: lastdb dev install owner "$BRAIN_OPERATION_ROOT/previous-source"
       - name: Registry install steps in a clean checkout (prepare, then probe)
         # The registry builds the app from a clean source tree: it runs install.prepare, then install.probe.
         # This runs the same steps from the manifest, as written, with the installer's environment.
         # It runs before any other bun install, so bun's cache is cold.
         run: |
-          git clone --quiet --no-hardlinks "$PWD" "$RUNNER_TEMP/registry-source"
-          lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh prepare "$RUNNER_TEMP/registry-source"
-          lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh probe "$RUNNER_TEMP/registry-source"
-      - name: Write, reopen, page and search with the prepared registry checkout
+          lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh prepare "$BRAIN_OPERATION_ROOT/registry-source"
+          lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh prepare "$BRAIN_OPERATION_ROOT/previous-source"
+          lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh probe "$BRAIN_OPERATION_ROOT/previous-source"
+      - name: Write records and capture CLI and MCP with Brain 0.13.1
         run: |
-          set -euo pipefail
-          test "$(git -C "$RUNNER_TEMP/registry-source" rev-parse HEAD)" = "$(git rev-parse HEAD)"
-          lastdb dev exec --as-app brain owner -- bash "$RUNNER_TEMP/registry-source/scripts/check-on-node.sh"
+          lastdb dev exec --as-app brain owner -- env LASTSEEK_BIN="$LASTSEEK_BIN" \
+            bun "$BRAIN_OPERATION_ROOT/registry-source/scripts/capture-on-node.mjs" previous "$BRAIN_OPERATION_ROOT/previous-source"
+      - name: Activate the candidate and run its actual install probe
+        run: |
+          lastdb dev install owner "$BRAIN_OPERATION_ROOT/registry-source"
+          lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh probe "$BRAIN_OPERATION_ROOT/registry-source"
+      - name: Capture preserved data, updates, pages, search and MCP with the candidate
+        run: |
+          lastdb dev exec --as-app brain owner -- env LASTSEEK_BIN="$LASTSEEK_BIN" \
+            bun "$BRAIN_OPERATION_ROOT/registry-source/scripts/capture-on-node.mjs" candidate "$BRAIN_OPERATION_ROOT/registry-source"
+      - name: Reopen the same generated session
+        run: |
+          lastdb dev down
+          lastdb dev up --json
+      - name: Capture preserved candidate data after reopening
+        run: |
+          lastdb dev exec --as-app brain owner -- env LASTSEEK_BIN="$LASTSEEK_BIN" \
+            bun "$BRAIN_OPERATION_ROOT/registry-source/scripts/capture-on-node.mjs" reopened "$BRAIN_OPERATION_ROOT/registry-source"
       - name: Stop the node and delete its session
+        id: node_cleanup
         if: always()
-        run: lastdb dev down --delete
+        run: |
+          lastdb dev down --delete
+          echo 'Owned generated LastDB session stopped and deleted.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain manual release-review captures
+        id: capture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: brain-release-capture-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/brain-operation/captures/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove owned temporary app sources and capture work
+        if: ${{ always() && steps.operation_root.outcome == 'success' && steps.node_cleanup.outcome == 'success' && steps.capture.outcome == 'success' }}
+        env:
+          OWNED_DEVICE: ${{ steps.operation_root.outputs.device }}
+          OWNED_INODE: ${{ steps.operation_root.outputs.inode }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import shutil
+          root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / "brain-operation"
+          info = root.stat()
+          if (root.is_symlink() or root.resolve() != root or info.st_uid != os.getuid()
+                  or info.st_dev != int(os.environ["OWNED_DEVICE"])
+                  or info.st_ino != int(os.environ["OWNED_INODE"])):
+              raise RuntimeError("The owned temporary root was replaced; retaining it")
+          shutil.rmtree(root)
+          if os.path.lexists(root):
+              raise RuntimeError("The owned temporary root remains")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("Owned temporary source, configuration and capture paths removed after upload.\n")
+          PY
 
   app-ci-rules:
     name: app-ci-rules
