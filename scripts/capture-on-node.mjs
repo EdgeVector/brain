@@ -54,7 +54,8 @@ try {
   command("version", ["--version"], undefined, false);
   if (phase === "previous") {
     const nonce = randomBytes(8).toString("hex");
-    state = { slug: `release-${nonce}`, second: `reference-${nonce}`, keyword: `release${nonce}`, config: configPath };
+    state = { slug: `release-${nonce}`, second: `reference-${nonce}`, decision: `decision-${nonce}`,
+      design: `design-${nonce}`, task: `task-${nonce}`, keyword: `release${nonce}`, config: configPath };
     writeFileSync(join(work, "state.json"), JSON.stringify(state) + "\n", { flag: "wx", mode: 0o600 });
     command("init", ["init"], undefined, false);
     const body = `${state.keyword}\n${randomBytes(36_000).toString("base64")}\n`;
@@ -62,6 +63,11 @@ try {
       `---\ntype: concept\ntitle: Generated release note\ntags: [release-capture]\n---\n${body}`);
     command("new", ["reference", "new", state.second, "--title", "Generated reference",
       "--body", randomBytes(24).toString("hex"), "--json"]);
+    command("new_design", ["design", "new", state.design, "--body", randomBytes(16).toString("hex"), "--json"]);
+    command("new_task", ["task", "new", state.task, "--design", state.design,
+      "--body", randomBytes(16).toString("hex"), "--json"]);
+    command("put_decision", ["put", state.decision, "--type", "decision", "--json"],
+      `---\ntype: decision\nprogram: generated-release\ngate_slug: ${state.slug}\ndecided_by: generated-owner\ndecided_on: ${new Date().toISOString().slice(0, 10)}\n---\n${randomBytes(24).toString("hex")}\n`);
     const attachment = randomBytes(4096);
     writeFileSync(join(work, "attachment.bin"), attachment, { flag: "wx", mode: 0o600 });
     report.attachment_input_sha256 = digest(attachment);
@@ -73,6 +79,9 @@ try {
 
   command("get_preserved", ["get", state.slug, "--type", "concept", "--json"]);
   command("get_reference", ["get", state.second, "--type", "reference", "--json"]);
+  command("get_decision", ["get", state.decision, "--type", "decision", "--json"]);
+  command("get_design", ["get", state.design, "--type", "design", "--json"]);
+  command("get_task", ["get", state.task, "--type", "task", "--json"]);
   const page = command("list", ["list", "-n", "1", "--json"]);
   if (phase === "previous" && page.next_page) {
     state.cursor = page.next_page;
@@ -126,9 +135,25 @@ try {
         structuredContent: get.structuredContent ? recordMetadata(get.structuredContent) : undefined } };
     save();
     if (get.isError) throw new Error("The normal MCP record read returned an error");
+    report.mcp.record_variants = {};
+    for (const [type, slug] of [["reference", state.second], ["decision", state.decision],
+      ["design", state.design], ["task", state.task]]) {
+      const result = await client.callTool({ name: "brain_get", arguments: { slug, type } });
+      report.mcp.record_variants[type] = { isError: result.isError ?? false,
+        structuredContent: result.structuredContent ? recordMetadata(result.structuredContent) : undefined };
+      save();
+      if (result.isError) throw new Error("A normal MCP record read returned an error");
+    }
   } catch (error) {
     ownedPid ??= transport.pid;
-    failure = error;
+    if (phase === "previous") {
+      // The exact accepted baseline has a known MCP output-schema defect.
+      // Capture its actual protocol result; only the candidate is promoted.
+      report.mcp ??= {};
+      report.mcp.baseline_error = { type: error.constructor.name,
+        ...(typeof error.code === "number" ? { code: error.code } : {}),
+        diagnostic: error.message.replace(/https?:\/\/\S+/g, "[URL omitted]").slice(0, 1000) };
+    } else failure = error;
   } finally {
     try {
       await client.close();

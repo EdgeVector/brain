@@ -4,7 +4,9 @@ Brain follows the [LastDB app versioning policy](https://github.com/EdgeVector/l
 
 Brain 1.0.0 establishes the stable contract below. It preserves the behavior,
 records and configuration of 0.13.1; it performs no data conversion and adds no
-runtime, SDK or required-app dependency.
+runtime, SDK or required-app dependency. Its MCP schema declaration is corrected
+to describe the metadata those records already returned, so a standards client
+can validate them without changing the response values.
 
 ## Release numbers
 
@@ -71,6 +73,9 @@ and attachment digests, configuration/schema/alias metadata, CLI/MCP versions
 and owned cleanup before publishing 1.0.0. These are real app operations with
 manual review, not a fixture or assertion suite.
 
-The version-only promotion must leave runtime code, SDK lock, schema/access
-definitions, key layouts, install instructions and required dependencies
-unchanged. Open material correctness or data-loss defects block the promotion.
+The promotion leaves the SDK lock, schema/access definitions, key layouts,
+install instructions and required dependencies unchanged. The accompanying MCP
+declaration repair preserves existing CLI/MCP response values and validates the
+original failing standards-client read on the candidate. The old source's MCP
+error remains visible as baseline evidence. Open material correctness or
+data-loss defects block promotion.
