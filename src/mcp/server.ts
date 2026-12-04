@@ -40,6 +40,7 @@ import {
   recordStatusLines,
   recordTypeCount,
   recordTypeList,
+  RECORDS,
   RECORD_TYPES,
   type RecordType,
 } from "../schemas.ts";
@@ -436,6 +437,14 @@ const recordSchema = z.object({
     .array(z.object({ slug: z.string(), status: z.string() }))
     .optional()
     .describe("Child task summaries — only present for type=design."),
+  children_unavailable: z.string().optional(),
+  tasks_lines: z.array(z.string()).optional(),
+  linked_from_lines: z.array(z.string()).optional(),
+  also_types: z.array(z.object({ type: z.enum(RECORD_TYPES), status: z.string() })).optional(),
+  extra_fields: z.record(z.string(), z.string()).optional(),
+  // recordToJson publishes each type's extra strings both here and in extra_fields.
+  ...Object.fromEntries([...new Set(RECORD_TYPES.flatMap((type) =>
+    RECORDS[type].extraStringFields ?? []))].map((field) => [field, z.string().optional()])),
   linked_from: z
     .array(
       z.object({
@@ -506,7 +515,7 @@ const recordSchema = z.object({
     .describe(
       "Present only when a `query` argument resolved via fuzzy fallback (no exact slug). The original query text; the returned record is the best fuzzy hit, not an exact-slug match.",
     ),
-});
+}).catchall(z.unknown());
 
 // ── Output schemas for the write tools ───────────────────────────────────
 // Symmetric with the read tools above: each write tool declares an
@@ -1074,7 +1083,9 @@ export function createBrainMcpServer(opts: CreateServerOptions): McpServer {
       // CLI `get --json` emits, plus the optional body-window fields). Unlike
       // the array tools there's nothing to wrap — the record is already an
       // object.
-      outputSchema: recordSchema.shape,
+      // RecordJson permits additional metadata. Preserve that extensibility in
+      // JSON Schema while validating every declared core and optional field.
+      outputSchema: recordSchema,
     },
     (args) =>
       runGetTool(getCfg, {
