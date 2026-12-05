@@ -224,7 +224,7 @@ export async function querySearchPlane(
   // falling through would land on the incumbent, which answers the same query
   // with `[]`, and the confident-empty answer this whole plane exists to remove
   // would be back — reintroduced by the fallback.
-  const seek = queryLastSeek({
+  const seek = await queryLastSeek({
     query: opts.query,
     k: opts.k,
     caller: opts.caller,

@@ -217,7 +217,7 @@ export async function retrieveRankedPage(opts: {
   const schemas = uniqueSchemaHashes(opts.cfg, opts.activeTypes);
   // No pins: an unscoped query would rank other apps' rows.
   if (opts.activeTypes.length > 0 && schemas.length === 0) return { hits: [], sample: false };
-  const seek = queryLastSeek({
+  const seek = await queryLastSeek({
     query: opts.query,
     k: RANKER_PAGE,
     caller: opts.caller ?? "brain/search",

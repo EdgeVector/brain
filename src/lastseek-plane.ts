@@ -57,13 +57,20 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { connect } from "@lastdb/app-sdk";
+import { BrainError } from "./client.ts";
 import { BRAIN_INDEX_COMMAND, LASTSEEK_APP_NAME } from "./lastseek-schemas.ts";
-import { beginSubprocess, endSubprocess, subprocessMsSoFar } from "./slow-call.ts";
+import { beginFetch, endFetch, beginSubprocess, endSubprocess, subprocessMsSoFar } from "./slow-call.ts";
 
 /** Per-spawn deadline. 100x the measured cold-query cost. */
 const DEFAULT_TIMEOUT_MS = 10_000;
 /** Cumulative deadline across one CLI invocation, over all spawns. */
 const DEFAULT_BUDGET_MS = 20_000;
+let schemaMetadataMs = 0;
+
+function lastSeekMsSoFar(): number {
+  return subprocessMsSoFar() + schemaMetadataMs;
+}
 
 function envMs(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -91,7 +98,7 @@ function notice(line: string): void {
 export type LastSeekHit = {
   /** The canonical schema identity the row is keyed on. */
   schema_identity: string;
-  /** Readable schema name when LastSeek reports one. */
+  /** Registry address verified against the requested scope or node metadata. */
   schema: string | null;
   key_hash: string | null;
   key_range: string | null;
@@ -104,7 +111,8 @@ export type LastSeekHit = {
  * The address Brain must use to resolve a LastSeek hit back to one of its
  * configured record types. LastSeek keys its index by the canonical schema
  * identity, while Brain's runtime pins are owned schema addresses such as
- * `brain/Design`. A result carries both; prefer the address when available.
+ * `brain/Design`. queryLastSeek verifies that address before returning hits;
+ * LastSeek's optional display label alone cannot establish it.
  */
 export function lastSeekSchemaAddress(hit: Pick<LastSeekHit, "schema_identity" | "schema">): string {
   return hit.schema ?? hit.schema_identity;
@@ -223,7 +231,7 @@ function indexNotReadyNotice(state: string): string {
 
 function overBudget(): boolean {
   const budgetMs = envMs("LASTSEEK_BUDGET_MS", DEFAULT_BUDGET_MS);
-  const spentMs = subprocessMsSoFar();
+  const spentMs = lastSeekMsSoFar();
   if (!(budgetMs > 0 && spentMs >= budgetMs)) return false;
   notice(
     `lastseek: skipped — this call already spent ${(spentMs / 1000).toFixed(1)}s of its ` +
@@ -253,6 +261,75 @@ function hitFromResult(row: unknown): LastSeekHit | null {
   };
 }
 
+/** Resolve a whole hit page with one read-granted metadata request.
+ *
+ * LastSeek 0.3.5 could use a registry name as its identity when lightweight
+ * metadata omitted the hash. Full metadata in 0.3.6 supplies canonical hashes;
+ * its optional display label is not a registry address. Keep that identity and
+ * resolve its address separately, using the same SDK-discovered Brain socket.
+ */
+async function resolveHitAddresses(hits: LastSeekHit[], scopes?: readonly string[]): Promise<LastSeekHit[]> {
+  if (hits.length === 0) return hits;
+  const requested = scopes?.length ? new Set(scopes) : null;
+  if (requested && hits.every((hit) => requested.has(hit.schema_identity))) {
+    return hits.map((hit) => ({ ...hit, schema: hit.schema_identity }));
+  }
+  const failure = (message: string): BrainError => new BrainError({
+    code: "lastseek_schema_metadata",
+    message: `Cannot resolve LastSeek results to Brain schema addresses: ${message}`,
+  });
+  let reply: unknown;
+  const perCall = lastSeekTimeoutMs();
+  const budget = envMs("LASTSEEK_BUDGET_MS", DEFAULT_BUDGET_MS);
+  const remaining = budget > 0 ? Math.floor(budget - lastSeekMsSoFar()) : Infinity;
+  if (remaining <= 0) throw failure("the LastSeek helper budget is exhausted");
+  const deadline = Math.min(perCall > 0 ? perCall : Infinity, remaining);
+  const timeoutMs = Number.isFinite(deadline) ? Math.max(1, deadline) : undefined;
+  const started = beginFetch();
+  try {
+    const node = await connect({ appId: "brain", requireApiVersion: 0, timeoutMs });
+    reply = await node.databases({ action: "schemas", include_full: true }, timeoutMs);
+  } catch (error) {
+    throw new BrainError({
+      code: "lastseek_schema_metadata",
+      message: "Cannot read the schema metadata needed to resolve LastSeek results.",
+      cause: error,
+    });
+  } finally {
+    schemaMetadataMs += Math.max(0, performance.now() - started);
+    endFetch(started, "LastSeek schema metadata");
+  }
+  if (!reply || typeof reply !== "object" || Array.isArray(reply)) throw failure("invalid metadata reply");
+  const body = reply as Record<string, unknown>;
+  if (body.ok !== true || body.full_included !== true || !Array.isArray(body.schemas)
+      || !Number.isSafeInteger(body.count) || body.count !== body.schemas.length) {
+    throw failure("the node did not confirm complete full metadata");
+  }
+  const names = new Set<string>();
+  const addresses = new Map<string, Set<string>>();
+  for (const value of body.schemas) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw failure("invalid schema entry");
+    const row = value as Record<string, unknown>;
+    if (typeof row.name !== "string" || row.name.length === 0
+        || typeof row.identity_hash !== "string" || row.identity_hash.length === 0
+        || names.has(row.name)) throw failure("missing or repeated schema identity");
+    names.add(row.name);
+    if (requested && !requested.has(row.name)) continue;
+    for (const identity of [row.name, row.identity_hash]) {
+      const candidates = addresses.get(identity) ?? new Set<string>();
+      candidates.add(row.name);
+      addresses.set(identity, candidates);
+    }
+  }
+  return hits.map((hit) => {
+    // A named identity from the previous release remains usable in mixed pages.
+    if (requested?.has(hit.schema_identity)) return { ...hit, schema: hit.schema_identity };
+    const candidates = addresses.get(hit.schema_identity);
+    if (!candidates || candidates.size !== 1) throw failure("a result has no unique schema address in the requested scope");
+    return { ...hit, schema: candidates.values().next().value! };
+  });
+}
+
 /**
  * Read `lastseek status --app brain`. Null when LastSeek is disabled, missing,
  * or does not print its status object. Every index state is exit 0.
@@ -276,7 +353,7 @@ export function lastSeekAppStatus(): LastSeekAppStatus | null {
  * is not ready, `[]` when it is up and genuinely has no matches, and throws
  * on an unresolvable schema.
  */
-export function queryLastSeek(opts: LastSeekQueryOpts): LastSeekHit[] | null {
+export async function queryLastSeek(opts: LastSeekQueryOpts): Promise<LastSeekHit[] | null> {
   const verbose = opts.verbose ?? (() => {});
   if (process.env.LASTSEEK_DISABLE === "1") return null;
 
@@ -337,5 +414,5 @@ export function queryLastSeek(opts: LastSeekQueryOpts): LastSeekHit[] | null {
     return null;
   }
   verbose(`lastseek: hits=${hits.length}${parsed.stale === true ? " stale" : ""}`);
-  return hits;
+  return resolveHitAddresses(hits, opts.schemas);
 }
