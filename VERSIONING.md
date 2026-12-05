@@ -85,3 +85,10 @@ that return canonical schema hashes. Brain resolves those identities through
 its existing read-granted schema metadata and keeps configured registry
 addresses, record keys and JSON/MCP result shapes unchanged. Unavailable or
 ambiguous address metadata is an operational error, not an empty match list.
+
+Brain 1.0.2 enforces one search result per record type and slug before applying
+the page limit or reading record bodies. Both normal and exact search retain
+the highest-ranked match for each record, so repeated fragments cannot consume
+several page positions. Primary keys, batched reads and response shapes remain
+unchanged. Qualification includes an ordinary append to the existing long
+generated record followed by raw LastSeek, normal and exact Brain searches.
