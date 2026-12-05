@@ -56,9 +56,11 @@ function semanticMetadata(value) {
   }));
 }
 
-async function semanticCommand(label, executable, args, env = environment) {
+async function semanticCommand(label, executable, args, env = environment, input) {
   const child = spawn(executable, args, { cwd: source, env, detached: true,
-    stdio: ["ignore", "pipe", "pipe"] });
+    stdio: ["pipe", "pipe", "pipe"] });
+  child.stdin.on("error", () => {}); // A refused command reports its own exit/JSON.
+  child.stdin.end(input);
   if (child.pid) semanticGroups.add(child.pid);
   let output = "", stderr = "", timedOut = false, overflow = false;
   const collect = (which) => (chunk) => {
@@ -102,7 +104,7 @@ async function semanticCommand(label, executable, args, env = environment) {
 }
 
 async function captureSemantic() {
-  const brain = (label, args) => semanticCommand(label, join(source, "bin/registry-brain"), args);
+  const brain = (label, args, input) => semanticCommand(label, join(source, "bin/registry-brain"), args, environment, input);
   const childEnv = { ...environment };
   delete childEnv.LASTDB_APP;
   delete childEnv.LASTDB_SOCKET_PATH;
@@ -110,7 +112,18 @@ async function captureSemantic() {
   await seek("lastseek_model_location", ["--registry-model-dir"]);
   await seek("lastseek_status_before", ["status", "--app", "brain"]);
   await brain("semantic_index", ["index", "--wait"]);
+  await brain("semantic_get_before_recent_append", ["get", state.slug, "--type", "concept", "--json"]);
+  // Update the existing long record through its normal append operation, then
+  // query the live change feed without rebuilding away the recently written state.
+  const addendum = Array.from({ length: 8 }, (_, i) =>
+    `${state.keyword} release closeout section ${i + 1}. ` +
+    "The signed registry rollout preserves existing records and configuration. " +
+    "The operational handoff records remaining work, compatibility decisions, " +
+    "and the outcome of application publication and reopening.").join("\n\n") + "\n";
+  await brain("semantic_recent_append", ["append", state.slug, "--type", "concept", "--json"], addendum);
   await seek("lastseek_raw_results", ["search", "--app", "brain", "--k", "25", state.keyword]);
+  await brain("semantic_search_recent", ["search", state.keyword, "--json", "--limit", "3"]);
+  await brain("semantic_search_exact", ["search", state.keyword, "--exact", "--json", "--limit", "3"]);
   await brain("semantic_search", ["search", state.keyword, "--json", "--limit", "5"]);
   await brain("semantic_find", ["find", "--match", state.keyword, "--json", "--limit", "5"]);
   await brain("semantic_ask", ["ask", state.keyword, "--json", "--limit", "5"]);
