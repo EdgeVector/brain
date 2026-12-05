@@ -3,14 +3,14 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, realpathSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 if (process.env.GITHUB_ACTIONS !== "true") throw new Error("Run this app operation in CI");
 const [phase, sourceArgument] = process.argv.slice(2);
-if (!["previous", "candidate", "reopened"].includes(phase) || !sourceArgument) {
-  throw new Error("Usage: capture-on-node.mjs previous|candidate|reopened SOURCE");
+if (!["previous", "candidate", "reopened", "semantic"].includes(phase) || !sourceArgument) {
+  throw new Error("Usage: capture-on-node.mjs previous|candidate|reopened|semantic SOURCE");
 }
 const source = realpathSync(sourceArgument);
 const work = join(realpathSync(process.env.RUNNER_TEMP), "brain-operation");
@@ -24,6 +24,99 @@ const save = () => writeFileSync(join(evidence, `${phase}.json`), JSON.stringify
 const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
   !/^(?:GH_TOKEN|GITHUB_TOKEN|ANTHROPIC_API_KEY|OBS_|SENTRY_|OTEL_)/.test(name)));
 environment.BRAIN_CONFIG = configPath;
+const semanticGroups = new Set();
+let semanticGroupsSafe = true;
+let mcpStarted = false;
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+function groupAbsent(pid) {
+  try { process.kill(-pid, 0); return false; }
+  catch (error) { if (error.code === "ESRCH") return true; throw error; }
+}
+
+async function stopOwnedGroup(pid) {
+  for (const signal of ["SIGTERM", "SIGKILL"]) {
+    if (groupAbsent(pid)) return;
+    try { process.kill(-pid, signal); }
+    catch (error) { if (error.code !== "ESRCH") throw error; }
+    const until = Date.now() + 5000;
+    while (!groupAbsent(pid) && Date.now() < until) await pause(100);
+  }
+  if (!groupAbsent(pid)) throw new Error("An owned foreground command group remains live");
+}
+
+function semanticMetadata(value) {
+  if (Array.isArray(value)) return value.map(semanticMetadata);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => {
+    if (["body", "title", "snippet", "text", "markdown"].includes(key) && typeof item === "string") {
+      return [[`${key}_chars`, item.length], [`${key}_sha256`, digest(Buffer.from(item))]];
+    }
+    return [[key, semanticMetadata(item)]];
+  }));
+}
+
+async function semanticCommand(label, executable, args, env = environment) {
+  const child = spawn(executable, args, { cwd: source, env, detached: true,
+    stdio: ["ignore", "pipe", "pipe"] });
+  if (child.pid) semanticGroups.add(child.pid);
+  let output = "", stderr = "", timedOut = false, overflow = false;
+  const collect = (which) => (chunk) => {
+    if (which === "out") output += chunk.toString(); else stderr += chunk.toString();
+    if (Buffer.byteLength(output) + Buffer.byteLength(stderr) > 4 * 1024 * 1024) {
+      overflow = true;
+      if (child.pid) {
+        try { process.kill(-child.pid, "SIGTERM"); }
+        catch (error) { if (error.code !== "ESRCH") semanticGroupsSafe = false; }
+      }
+    }
+  };
+  child.stdout.on("data", collect("out"));
+  child.stderr.on("data", collect("err"));
+  const timer = setTimeout(() => {
+    timedOut = true;
+    if (child.pid) stopOwnedGroup(child.pid).catch(() => { semanticGroupsSafe = false; });
+  }, 120_000);
+  let outcome;
+  try {
+    outcome = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", (code, signal) => resolve({ code, signal }));
+    });
+  } finally {
+    clearTimeout(timer);
+    if (child.pid) {
+      try { await stopOwnedGroup(child.pid); }
+      catch (error) { semanticGroupsSafe = false; throw error; }
+    }
+  }
+  let value;
+  try { value = JSON.parse(output); }
+  catch { throw new Error(`${label}: unreadable actual JSON result`); }
+  report.operations[label] = { exit_code: outcome.code, signal: outcome.signal,
+    timed_out: timedOut, output_limit_exceeded: overflow, result: semanticMetadata(value),
+    stderr_bytes: Buffer.byteLength(stderr), stderr_sha256: digest(Buffer.from(stderr)) };
+  save();
+  if (outcome.code !== 0 || timedOut || overflow) throw new Error(`${label}: native command did not complete successfully`);
+  return value;
+}
+
+async function captureSemantic() {
+  const brain = (label, args) => semanticCommand(label, join(source, "bin/registry-brain"), args);
+  const childEnv = { ...environment };
+  delete childEnv.LASTDB_APP;
+  delete childEnv.LASTDB_SOCKET_PATH;
+  const seek = (label, args) => semanticCommand(label, environment.LASTSEEK_BIN || "lastseek", args, childEnv);
+  await seek("lastseek_model_location", ["--registry-model-dir"]);
+  await seek("lastseek_status_before", ["status", "--app", "brain"]);
+  await brain("semantic_index", ["index", "--wait"]);
+  await seek("lastseek_raw_results", ["search", "--app", "brain", "--k", "25", state.keyword]);
+  await brain("semantic_search", ["search", state.keyword, "--json", "--limit", "5"]);
+  await brain("semantic_find", ["find", "--match", state.keyword, "--json", "--limit", "5"]);
+  await brain("semantic_ask", ["ask", state.keyword, "--json", "--limit", "5"]);
+  await brain("semantic_get", ["get", state.slug, "--type", "concept", "--json"]);
+  await seek("lastseek_status_after", ["status", "--app", "brain"]);
+}
 
 function recordMetadata(record) {
   const { body, ...metadata } = record;
@@ -77,6 +170,9 @@ try {
     if (state.config !== configPath) throw new Error("The selected app configuration changed; refusing another home");
   }
 
+  if (phase === "semantic") {
+    await captureSemantic();
+  } else {
   command("get_preserved", ["get", state.slug, "--type", "concept", "--json"]);
   command("get_reference", ["get", state.second, "--type", "reference", "--json"]);
   command("get_decision", ["get", state.decision, "--type", "decision", "--json"]);
@@ -104,6 +200,7 @@ try {
     command("backlinks", ["backlinks", state.second, "--type", "reference", "--json"]);
     command("get_updated", ["get", state.slug, "--type", "concept", "--json"]);
   }
+  }
 
   const config = readFileSync(configPath);
   const parsed = JSON.parse(config);
@@ -122,6 +219,7 @@ try {
   transport.stderr?.on("data", () => {});
   let ownedPid, failure;
   try {
+    mcpStarted = true;
     await client.connect(transport);
     ownedPid = transport.pid;
     const tools = await client.listTools();
@@ -132,17 +230,38 @@ try {
     report.mcp = { server: client.getServerVersion(), tools,
       get: { isError: get.isError ?? false,
         content_types: get.content?.map((item) => item.type),
-        structuredContent: get.structuredContent ? recordMetadata(get.structuredContent) : undefined } };
+        structuredContent: get.structuredContent ? (phase === "semantic"
+          ? semanticMetadata(get.structuredContent) : recordMetadata(get.structuredContent)) : undefined } };
     save();
     if (get.isError) throw new Error("The normal MCP record read returned an error");
     report.mcp.record_variants = {};
-    for (const [type, slug] of [["reference", state.second], ["decision", state.decision],
-      ["design", state.design], ["task", state.task]]) {
+    const recordReads = await Promise.allSettled([["reference", state.second], ["decision", state.decision],
+      ["design", state.design], ["task", state.task]].map(async ([type, slug]) => {
       const result = await client.callTool({ name: "brain_get", arguments: { slug, type } });
       report.mcp.record_variants[type] = { isError: result.isError ?? false,
-        structuredContent: result.structuredContent ? recordMetadata(result.structuredContent) : undefined };
+        structuredContent: result.structuredContent ? (phase === "semantic"
+          ? semanticMetadata(result.structuredContent) : recordMetadata(result.structuredContent)) : undefined };
       save();
       if (result.isError) throw new Error("A normal MCP record read returned an error");
+    }));
+    if (recordReads.some((result) => result.status === "rejected")) {
+      throw new Error("A batched MCP record read did not complete successfully");
+    }
+    if (phase === "semantic") {
+      report.mcp.semantic = {};
+      const semanticReads = await Promise.allSettled([["brain_search", { query: state.keyword, limit: 5 }],
+        ["brain_find", { match: [state.keyword], limit: 5 }],
+        ["brain_ask", { query: state.keyword, limit: 5 }]].map(async ([name, args]) => {
+        const result = await client.callTool({ name, arguments: args });
+        report.mcp.semantic[name] = { isError: result.isError ?? false,
+          content_types: result.content?.map((item) => item.type),
+          structuredContent: semanticMetadata(result.structuredContent) };
+        save();
+        if (result.isError) throw new Error("A normal semantic MCP operation returned an error");
+      }));
+      if (semanticReads.some((result) => result.status === "rejected")) {
+        throw new Error("A batched semantic MCP operation did not complete successfully");
+      }
     }
   } catch (error) {
     ownedPid ??= transport.pid;
@@ -180,4 +299,13 @@ try {
     } : {}) };
   save();
   throw new Error(`Brain ${phase} capture failed; inspect its curated CI artifact`, { cause: undefined });
+} finally {
+  if (phase === "semantic") {
+    const groupsAbsent = semanticGroupsSafe && [...semanticGroups].every(groupAbsent)
+      && (!mcpStarted || report.mcp_child_cleanup === "exited");
+    writeFileSync(join(evidence, "semantic-cleanup.json"), JSON.stringify({ groups_absent: groupsAbsent,
+      foreground_groups: [...semanticGroups], mcp_child_cleanup: report.mcp_child_cleanup ?? "not_started",
+      scope: "owned foreground groups and MCP child; detached builders require separate log-ownership cleanup" }, null, 2) + "\n");
+    if (!groupsAbsent) throw new Error("Owned semantic command cleanup is unverified; retain generated roots");
+  }
 }

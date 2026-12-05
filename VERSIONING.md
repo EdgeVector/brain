@@ -79,3 +79,9 @@ declaration repair preserves existing CLI/MCP response values and validates the
 original failing standards-client read on the candidate. The old source's MCP
 error remains visible as baseline evidence. Open material correctness or
 data-loss defects block promotion.
+
+Brain 1.0.1 repairs semantic result addressing for optional LastSeek releases
+that return canonical schema hashes. Brain resolves those identities through
+its existing read-granted schema metadata and keeps configured registry
+addresses, record keys and JSON/MCP result shapes unchanged. Unavailable or
+ambiguous address metadata is an operational error, not an empty match list.
