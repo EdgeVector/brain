@@ -7,7 +7,7 @@ import {
   type Verbose,
 } from "../client.ts";
 import { newSearchClientFromCfg } from "../write-context.ts";
-import { queryLastSeek } from "../lastseek-plane.ts";
+import { lastSeekSchemaAddress, queryLastSeek } from "../lastseek-plane.ts";
 import type { Config } from "../config.ts";
 import { hydrateRecords, parseSpillMarker } from "../body-spill.ts";
 import {
@@ -242,7 +242,7 @@ export async function retrieveRankedPage(opts: {
     if (opts.exact && seek !== null) {
       for (const hit of seek) {
         const slug = hit.key_hash;
-        const type = recordTypeForHash(hit.schema_identity, opts.cfg.schemaHashes);
+        const type = recordTypeForHash(lastSeekSchemaAddress(hit), opts.cfg.schemaHashes);
         if (!slug || !type || !active.has(type) || (opts.typeFilter && !opts.typeFilter.has(type))) continue;
         seen.add(`${type}::${slug}`);
         picked.push({ type, slug, score: hit.score });
@@ -269,7 +269,7 @@ export async function retrieveRankedPage(opts: {
   for (const hit of seek) {
     const slug = hit.key_hash;
     if (!slug) continue;
-    const type = recordTypeForHash(hit.schema_identity, opts.cfg.schemaHashes);
+    const type = recordTypeForHash(lastSeekSchemaAddress(hit), opts.cfg.schemaHashes);
     if (!type || !active.has(type)) continue;
     if (opts.typeFilter && !opts.typeFilter.has(type)) continue;
     matched.push({ type, slug, score: hit.score });

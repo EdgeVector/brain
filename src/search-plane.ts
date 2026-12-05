@@ -24,7 +24,7 @@ import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
-import { queryLastSeek } from "./lastseek-plane.ts";
+import { lastSeekSchemaAddress, queryLastSeek } from "./lastseek-plane.ts";
 
 export type SearchPlaneHit = {
   schema_name: string;
@@ -236,9 +236,9 @@ export async function querySearchPlane(
   if (seek !== null) {
     verbose(`search-plane: lastseek answered hits=${seek.length}`);
     return seek.map((h) => ({
-      // Callers compare `schema_name` against the hashes they passed, so it
-      // carries the identity, not the readable label.
-      schema_name: h.schema_identity,
+      // Brain resolves hits against its runtime schema pins (`brain/<Name>`),
+      // not LastSeek's canonical definition identity.
+      schema_name: lastSeekSchemaAddress(h),
       key_hash: h.key_hash,
       key_range: h.key_range,
       score: h.score,

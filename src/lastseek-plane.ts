@@ -100,6 +100,16 @@ export type LastSeekHit = {
   text: string;
 };
 
+/**
+ * The address Brain must use to resolve a LastSeek hit back to one of its
+ * configured record types. LastSeek keys its index by the canonical schema
+ * identity, while Brain's runtime pins are owned schema addresses such as
+ * `brain/Design`. A result carries both; prefer the address when available.
+ */
+export function lastSeekSchemaAddress(hit: Pick<LastSeekHit, "schema_identity" | "schema">): string {
+  return hit.schema ?? hit.schema_identity;
+}
+
 export type LastSeekQueryOpts = {
   query: string;
   k?: number;
