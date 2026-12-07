@@ -2,10 +2,11 @@
  * LastSeek plane client — the Rust successor to the TypeScript Search app.
  *
  * LastSeek is an app that sits ON TOP of LastDB, same posture as Search, with
- * its own local regenerable index (`lastdb:///lastseek`). It is preferred over
- * Search when its binary and index are present, and absent/unbuilt it returns
- * null so `search-plane.ts` falls through to the incumbent unchanged. That is
- * the whole rollout strategy: no flag day, no cutover moment.
+ * its own local regenerable index (installed via the LastDB App Registry as
+ * `lastseek`). It is preferred over Search when its binary and index are
+ * present, and absent/unbuilt it returns null so `search-plane.ts` falls
+ * through to the incumbent unchanged. That is the whole rollout strategy: no
+ * flag day, no cutover moment.
  *
  * # Why a subprocess and not a warm server
  *
