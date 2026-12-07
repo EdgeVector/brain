@@ -169,15 +169,15 @@ jobs:
                       "diagnostic_bytes": len(diagnostic.encode())}) + "\n")
                   raise RuntimeError(f"Native signed dependency operation {label} failed ({child.returncode})")
               return json.loads(output)
-          catalog = run("app", "list", "lastseek", "--catalog-entry", "--env", "dev", "--channel", "next", "--json")
-          run("app", "install", "lastseek", "--env", "dev", "--channel", "next", "--accept-install", "--json")
+          catalog = run("app", "list", "lastseek", "--catalog-entry", "--env", "prod", "--channel", "next", "--json")
+          run("app", "install", "lastseek", "--env", "prod", "--channel", "next", "--accept-install", "--json")
           receipt = json.loads((home / ".local/share/lastdb-apps/lastseek/current/lastdb-app-install.json").read_text())
           if receipt.get("sha") != catalog.get("sha") or receipt.get("version") != catalog.get("app_version"):
               raise RuntimeError("The signed catalog changed or installed receipt differs; qualify again")
           facts = {key: catalog.get(key) for key in ("app_id", "app_version", "sha", "api_version",
                    "publisher_account", "publisher_key", "lastdb_build", "access", "dependencies")}
           facts.update(installed_source=receipt["sha"], installed_version=receipt["version"],
-                       launcher=str(launchers / "lastseek"), scope="native signed DEV next install on generated owner")
+                       launcher=str(launchers / "lastseek"), scope="native signed PROD next install on generated owner")
           binary = home / ".local/share/lastdb-apps/lastseek/current/source/dist/lastseek"
           facts["installed_binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
           (root / "captures/lastseek-install.json").write_text(json.dumps(facts, indent=2) + "\n")
