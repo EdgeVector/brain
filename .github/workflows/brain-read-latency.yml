@@ -1,4 +1,6 @@
 name: Brain read latency
+# Both arms run the newest stable LastDB release (Tom, 2026-12-07: an app proves itself on a
+# released LastDB; stable is the gate). This measurement has no nightly leg.
 on:
   pull_request:
     paths:
@@ -24,14 +26,16 @@ env:
   CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
   build:
-    # LastDB releases only the Apple silicon nightly (EdgeVector/lastdb #1985).
+    # LastDB releases only the Apple silicon build (EdgeVector/lastdb #1985).
     runs-on: macos-15
     timeout-minutes: 30
     outputs:
-      tag: ${{ steps.nightly.outputs.tag }}
-      oid: ${{ steps.nightly.outputs.oid }}
-      before_tag: ${{ steps.nightly.outputs.before_tag }}
-      before_oid: ${{ steps.nightly.outputs.before_oid }}
+      tag: ${{ steps.daemon.outputs.tag }}
+      oid: ${{ steps.daemon.outputs.oid }}
+      version: ${{ steps.daemon.outputs.version }}
+      before_tag: ${{ steps.daemon.outputs.before_tag }}
+      before_oid: ${{ steps.daemon.outputs.before_oid }}
+      before_version: ${{ steps.daemon.outputs.before_version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -43,13 +47,13 @@ jobs:
       - run: bash scripts/bun-install-frozen.sh
       - run: bun run typecheck
       - run: node --check scripts/brain_latency.mjs
-      - name: Fetch and verify the latest lastdb nightly
+      - name: Fetch and verify the newest stable LastDB
         id: lastdb
-        uses: EdgeVector/.github/lastdb-node@52abc7a93c834d25217ee1b36479fa9a74ec280b
+        uses: EdgeVector/.github/lastdb-node@4f077922ba4692c03e53a440dffd2ed294f39bf8
         with:
           start: "false"
       - name: Name the one daemon for both arms
-        id: nightly
+        id: daemon
         env:
           LASTDBD: ${{ steps.lastdb.outputs.lastdbd }}
           LASTDB: ${{ steps.lastdb.outputs.lastdb }}
@@ -63,12 +67,13 @@ jobs:
           mkdir "$RUNNER_TEMP/brain-binaries"
           cp "$LASTDBD" "$RUNNER_TEMP/brain-binaries/before"
           cp "$LASTDBD" "$RUNNER_TEMP/brain-binaries/after"
-          printf 'tag=%s\noid=%s\nbefore_tag=%s\nbefore_oid=%s\n' "$TAG" "$OID" "$TAG" "$OID" >> "$GITHUB_OUTPUT"
+          printf 'tag=%s\noid=%s\nversion=%s\nbefore_tag=%s\nbefore_oid=%s\nbefore_version=%s\n' \
+            "$TAG" "$OID" "$VERSION" "$TAG" "$OID" "$VERSION" >> "$GITHUB_OUTPUT"
           cd "$RUNNER_TEMP/brain-binaries"
           shasum -a 256 before after > SHA256SUMS
-      - name: Retain the lastdb support code of the nightly source
+      - name: Retain the lastdb support code of the release's source
         env:
-          LASTDB_REVISION: ${{ steps.nightly.outputs.oid }}
+          LASTDB_REVISION: ${{ steps.daemon.outputs.oid }}
         shell: bash
         run: |
           set -euo pipefail
@@ -98,7 +103,7 @@ jobs:
   measure:
     name: ${{ matrix.mode }}-latency-${{ matrix.records }}
     needs: [build]
-    # LastDB releases only the Apple silicon nightly (EdgeVector/lastdb #1985).
+    # LastDB releases only the Apple silicon build (EdgeVector/lastdb #1985).
     runs-on: macos-15
     timeout-minutes: 360
     strategy:
@@ -149,13 +154,16 @@ jobs:
           BEFORE_LASTDB_TAG: ${{ needs.build.outputs.before_tag }}
           BEFORE_LASTDB_REVISION: ${{ needs.build.outputs.before_oid }}
           LASTDB_REVISION: ${{ needs.build.outputs.oid }}
+          LASTDB_VERSION: ${{ needs.build.outputs.version }}
+          BEFORE_LASTDB_VERSION: ${{ needs.build.outputs.before_version }}
         run: |
           python3 scripts/brain_read_latency.py --mode '${{ matrix.mode }}' \
             --baseline "$RUNNER_TEMP/brain-before" --candidate "$GITHUB_WORKSPACE" \
             --app-baseline-revision "$APP_BEFORE" --app-revision "$APP_AFTER" \
             --lastdb-source "$RUNNER_TEMP/lastdb-source" --binary "$RUNNER_TEMP/brain-binaries/after" \
             --before-binary "$RUNNER_TEMP/brain-binaries/before" --before-revision "$BEFORE_LASTDB_REVISION" --before-tag "$BEFORE_LASTDB_TAG" \
-            --revision "$LASTDB_REVISION" --lastdb-tag "$LASTDB_TAG" \
+            --before-version "$BEFORE_LASTDB_VERSION" \
+            --revision "$LASTDB_REVISION" --lastdb-tag "$LASTDB_TAG" --lastdb-version "$LASTDB_VERSION" \
             --records '${{ matrix.records }}' --repeats '${{ matrix.repeats }}' --samples 5 \
             --body-bytes '${{ matrix.body_bytes }}' --output "$RUNNER_TEMP/brain-results"
       - name: Retain raw samples and source identities

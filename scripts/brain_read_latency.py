@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CI-only normal-app latency: the earlier app and this app, each on its own fresh home.
 
-Both arms run the same daemon: the latest lastdb nightly. The comparison measures the app change only.
+Both arms run the same daemon: the newest stable LastDB release. The comparison measures the app change only.
 """
 import argparse
 import json
@@ -127,7 +127,7 @@ def place_app_schemas(node, source):
 def cloud_off(node, destination, phase):
     """The generated node keeps cloud sync off and has no saved connection.
 
-    The nightly daemon no longer serves `/api/sync/byte-backup-v2`. The same fact is
+    The daemon no longer serves `/api/sync/byte-backup-v2`. The same fact is
     `cloud_sync` on `GET /api/status`: disconnected, accepting no captures, and idle.
     """
     status = node.call("/api/status")[0]["status"]["cloud_sync"]
@@ -140,43 +140,30 @@ def cloud_off(node, destination, phase):
     save(destination / f"cloud-off-{phase}.json", status)
 
 
-def nightly_node(Node):
-    """The lastdb helper Node, accepting a nightly build of its own source revision.
+def observed_daemon(node, destination, release):
+    """The daemon identity this arm actually ran: version reply, API version, and home format.
 
-    The helper requires a `bench-<revision>` build. A nightly reports `<core>-nightly.<date>.g<oid9>`,
-    so this check replaces that one and still binds the running daemon to the selected source.
+    A released daemon reports the version of its release manifest as `build`. The lastdb-node action
+    verified that manifest against the tag, the programs and the source commit before this script ran.
     """
-    class NightlyNode(Node):
-        def start(self):
-            try:
-                super().start()
-            except RuntimeError as error:
-                if ("differs from the selected revision" not in str(error)
-                        or self.process is None or self.process.poll() is not None):
-                    raise
-            version = json.loads((self.output / "version.json").read_text())
-            if "-nightly." not in json.dumps(version) or f".g{self.revision[:9]}" not in json.dumps(version):
-                raise RuntimeError("The actual daemon version is not the nightly of the selected revision")
-
-    return NightlyNode
-
-
-def observed_daemon(node, destination):
-    """The daemon identity this arm actually ran: version reply, API version, and home format."""
     version = json.loads((destination / "version.json").read_text())
     reply = version.get("data", version) if isinstance(version, dict) else {}
+    if reply.get("build") != release:
+        raise RuntimeError("The actual daemon is not the selected LastDB release")
     return {"version": reply, "api_version": reply.get("api_version"), "home_format": node.home_format()}
 
 
 def run_case(args, Node, label, repeat):
     destination = args.output / f"{repeat:02d}-{label}"
     destination.mkdir()
-    binary, revision = ((args.before_binary, args.before_revision) if label == "before"
-                        else (args.binary, args.revision))
+    binary, revision, release = ((args.before_binary, args.before_revision, args.before_version) if label == "before"
+                                 else (args.binary, args.revision, args.lastdb_version))
     node = Node(binary, revision, destination,
                 temporary_directory=Path(os.environ["RUNNER_TEMP"]).resolve(), environment={
                     "LASTDB_SELF_METRICS_TO_DB": "false",
                     "LASTDB_BYTE_BACKUP_V2_ENABLED": "false", "LASTDB_TTL_SWEEP": "0"})
+    # The helper expects a `bench-<revision>` build unless the caller names the published version.
+    node.version_marker = release
     result = {"label": label, "repeat": repeat, "results": []}
     try:
         node.start()
@@ -184,7 +171,7 @@ def run_case(args, Node, label, repeat):
         # The installer places schemas before the app starts. Init no longer does.
         place_app_schemas(node, args.baseline if label == "before" else args.candidate)
         app(args, node, destination, label, "setup")
-        result["daemon"] = observed_daemon(node, destination)
+        result["daemon"] = observed_daemon(node, destination, release)
         if args.mode == "read":
             seeded = app(args, node, destination, label, "seed")
             result.update(input_sha256=seeded["input_sha256"], body_bytes=seeded["body_bytes"])
@@ -249,7 +236,8 @@ def summarize(args, runs):
     daemon = daemons["after"]
     lines = [f"## Brain {args.mode} comparison: {args.records:,} records", "",
              f"Before app: `{args.app_baseline_revision}`. After app: `{args.app_revision}`.",
-             f"Before daemon: `{args.before_tag}` (`{args.before_revision}`). After daemon: `{args.lastdb_tag}` (`{args.revision}`).",
+             f"Before daemon: LastDB stable `{args.before_tag}` (`{args.before_revision}`). "
+             f"After daemon: LastDB stable `{args.lastdb_tag}` (`{args.revision}`).",
              "The comparison measures the app change only.",
              f"Observed daemon: API `{daemon['api_version']}`, home format `{daemon['home_format']}`.",
              "Each app creates its own generated home on a fresh daemon. No home is converted in place.",
@@ -314,7 +302,8 @@ def main():
     parser.add_argument("--mode", choices=("read", "operations"), required=True)
     for name in ("binary", "before-binary", "lastdb-source", "baseline", "candidate", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
-    for name in ("revision", "lastdb-tag", "before-revision", "before-tag", "app-revision", "app-baseline-revision"):
+    for name in ("revision", "lastdb-tag", "lastdb-version", "before-revision", "before-tag", "before-version",
+                 "app-revision", "app-baseline-revision"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--records", type=int, choices=(128, 1024, 1000), required=True)
     parser.add_argument("--body-bytes", type=int, default=0)
@@ -322,7 +311,7 @@ def main():
     parser.add_argument("--repeats", type=int, default=3)
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or platform.system() != "Darwin":
-        parser.error("Measurements run only in macOS GitHub Actions (LastDB ships only the Apple silicon nightly)")
+        parser.error("Measurements run only in macOS GitHub Actions (LastDB ships only the Apple silicon build)")
     if not 1 <= args.samples <= 20 or not 1 <= args.repeats <= 5:
         parser.error("Use 1..20 samples and 1..5 repeats")
     if args.mode == "read" and (args.records != 1000 or args.samples != 5 or args.repeats != 3 or args.body_bytes != 0):
@@ -332,9 +321,9 @@ def main():
     for value in (args.revision, args.before_revision, args.app_revision, args.app_baseline_revision):
         if not re.fullmatch(r"[0-9a-f]{40}", value):
             parser.error("Every source identity must be a full revision")
-    for tag, revision in ((args.before_tag, args.before_revision), (args.lastdb_tag, args.revision)):
-        if not re.fullmatch(rf"nightly-[0-9]{{8}}-{revision[:9]}", tag):
-            parser.error("Each lastdb tag must name the nightly of its selected revision")
+    for tag, release in ((args.before_tag, args.before_version), (args.lastdb_tag, args.lastdb_version)):
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", release) or tag != "v" + release:
+            parser.error("Each lastdb tag must name the stable release of its version")
     for root, revision in ((args.baseline, args.app_baseline_revision), (args.candidate, args.app_revision),
                            (args.lastdb_source, args.revision)):
         observed = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
@@ -345,7 +334,6 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     sys.path.insert(0, str(args.lastdb_source.resolve() / "scripts/benchmarks"))
     from node import Node
-    Node = nightly_node(Node)
 
     runs, failures = [], {}
     for repeat in range(1, args.repeats + 1):
