@@ -135,7 +135,7 @@ export async function runEmbeddingProbe(
 // FAIL — while writes that don't surface at all, or a systematically low
 // average, still FAIL loudly. Probes are soft-deleted in a
 // finally block so a thrown error mid-trial still cleans up. See
-// docs/phase-7-search-latency-spike.md G3a.
+// archived Brain spike spike-brain-phase-7-search-latency-20260524 (G3a).
 export async function runFreshnessProbe(
   node: NodeClient,
   cfg: Config,

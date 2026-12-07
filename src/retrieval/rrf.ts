@@ -6,7 +6,7 @@
 // term if d is not in that ranker's top-K). k=60 is the standard value from
 // the original Cormack et al. paper — it dampens the contribution of any
 // single ranker so a doc has to land in multiple lists to top the fused
-// result. Documented at `docs/phase-7-search-latency-spike.md` G3 plan.
+// result. Documented at archived Brain spike `spike-brain-phase-7-search-latency-20260524` (G3 plan).
 
 export const RRF_DEFAULT_K = 60;
 
