@@ -1417,7 +1417,7 @@ export function createBrainMcpServer(opts: CreateServerOptions): McpServer {
           // `indexPending: true`). It NEVER fails or blocks a persisted write.
           // We just thread its result through to the agent — the deeper
           // server-side synchronous-indexing change is a separate fold/native-
-          // index item (docs/phase-7-search-latency-spike.md, G3d/G3e).
+          // index item (archived Brain spike spike-brain-phase-7-search-latency-20260524, G3d/G3e).
           const result = await putCmd({
             cfg,
             slug: args.slug,

@@ -1079,7 +1079,7 @@ export async function findBySlugsRaw(
   return out;
 }
 
-// Read-flake retry — docs/phase-7-search-latency-spike.md (H2 polluted-daemon
+// Read-flake retry — archived Brain spike spike-brain-phase-7-search-latency-20260524 (H2 polluted-daemon
 // case). A keyed read intermittently returns 0 results on a daemon
 // whose top-50 budget is saturated by phantom embeddings + orphan schemas:
 // `brain put` lands and `brain search` returns the row, but `brain get`

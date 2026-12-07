@@ -83,7 +83,7 @@ export type DoctorOptions = {
   // mocks only the node is not hermetic — it passes or fails depending on
   // whether the machine running it happens to have LastSeek installed.
   searchPlane?: EmbeddingProbeDeps["queryPlane"];
-  // --freshness probes (G3a in docs/phase-7-search-latency-spike.md).
+  // --freshness probes (G3a in archived Brain spike spike-brain-phase-7-search-latency-20260524).
   freshness?: boolean;
   freshnessTrials?: number;            // default 5
   freshnessMinScore?: number;          // default 0.5
