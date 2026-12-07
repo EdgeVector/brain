@@ -5,6 +5,9 @@ name: ci-required
 # `check` runs .lastgit/ci.sh (shell syntax, frozen install, typecheck). CI runs
 # no tests; the tests were deleted on 2026-10-09. `node-proof` runs the app on a
 # real node started by `lastdb dev`, with the published SDK from the candidate lockfile.
+# Which LastDB (Tom, 2026-12-07): the newest stable release is the gate. The newest
+# nightly runs the same steps as a warning: a failure there does not fail `ci-required`.
+# This app does not build LastDB and has no scheduled run for LastDB changes.
 # The final job `ci-required` is the
 # protected status name. Keep the job name verbatim.
 
@@ -39,7 +42,13 @@ jobs:
         run: bash .lastgit/ci.sh
 
   node-proof:
-    name: node-proof
+    name: node-proof on LastDB ${{ matrix.lastdb }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lastdb: [stable, nightly]
+    # The stable LastDB is the gate. The nightly is a warning.
+    continue-on-error: ${{ matrix.lastdb == 'nightly' }}
     # LastDB ships only an Apple silicon build, so the node runs on macos-15.
     runs-on: macos-15
     timeout-minutes: 25
@@ -48,9 +57,12 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.3.10"
-      # Fetch and verify the newest nightly and put `lastdb` on PATH. The node comes from `lastdb dev up`.
-      - uses: EdgeVector/.github/lastdb-node@4f80ca8c3d0af6da9403b8a8743d8eaa94de2267
+      # Fetch and verify the newest release of the channel and put `lastdb` on PATH. The node comes from `lastdb dev up`.
+      - name: Fetch and verify the newest LastDB ${{ matrix.lastdb }}
+        id: lastdb
+        uses: EdgeVector/.github/lastdb-node@4f077922ba4692c03e53a440dffd2ed294f39bf8
         with:
+          channel: ${{ matrix.lastdb }}
           start: "false"
       - name: Select the one generated Brain configuration
         id: operation_root
@@ -69,6 +81,10 @@ jobs:
       - name: Start a node with lastdb dev
         run: lastdb dev up --json
       - name: Retain exact previous and candidate app sources
+        env:
+          LASTDB_CHANNEL: ${{ matrix.lastdb }}
+          LASTDB_VERSION: ${{ steps.lastdb.outputs.version }}
+          LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
         run: |
           set -euo pipefail
           git init --quiet "$BRAIN_OPERATION_ROOT/previous-source"
@@ -78,7 +94,8 @@ jobs:
           git clone --quiet --no-hardlinks "$PWD" "$BRAIN_OPERATION_ROOT/registry-source"
           test "$(git -C "$BRAIN_OPERATION_ROOT/previous-source" rev-parse HEAD)" = f2da07347ac4ef57bd23fc26ee10fa8363dc0c7c
           test "$(git -C "$BRAIN_OPERATION_ROOT/registry-source" rev-parse HEAD)" = "$(git rev-parse HEAD)"
-          printf 'Previous source: %s\nCandidate source: %s\n' \
+          printf 'Brain node-proof on LastDB %s `%s` (`%s`).\nPrevious source: %s\nCandidate source: %s\n' \
+            "$LASTDB_CHANNEL" "$LASTDB_VERSION" "$LASTDB_REVISION" \
             f2da07347ac4ef57bd23fc26ee10fa8363dc0c7c "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
       - name: Install the previous app on the generated node
         run: lastdb dev install owner "$BRAIN_OPERATION_ROOT/previous-source"
@@ -243,7 +260,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: brain-release-capture-${{ github.run_id }}-${{ github.run_attempt }}
+          name: brain-release-capture-${{ matrix.lastdb }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/brain-operation/captures/
           if-no-files-found: error
           retention-days: 7
@@ -269,6 +286,11 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               summary.write("Owned temporary source, configuration and capture paths removed after upload.\n")
           PY
+      - name: Warn when the nightly breaks this app
+        if: ${{ failure() && matrix.lastdb == 'nightly' }}
+        shell: bash
+        run: |
+          echo "::warning title=LastDB nightly::Brain does not pass on the newest LastDB nightly. This does not block. If the stable job passes, report the behavior Brain relies on to EdgeVector/lastdb, so it joins the app contract."
 
   app-ci-rules:
     name: app-ci-rules
