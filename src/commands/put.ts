@@ -4,11 +4,7 @@
 // one is required, and disagreement between the two errors with
 // `slug_conflict` (mirrors the `type_conflict` contract).
 //
-// Designed to match the gbrain `put` contract closely enough for the
-// `brain` wrapper at ~/.claude/scripts/brain to route writes to brain
-// transparently when primary=brain.
-//
-// Frontmatter is the gbrain YAML SUBSET, not full YAML:
+// Frontmatter uses a strict YAML subset, not full YAML:
 //   - `key: value` on a single line (inline scalar; quoted optional)
 //   - `tags: [a, b]` inline list, or `tags:` followed by `  - a` block list
 //   - `slug:`, `type:`, `title:`, `status:`, and `tags:` have meaning here;

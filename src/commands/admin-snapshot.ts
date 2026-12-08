@@ -1,14 +1,11 @@
 import { canonicalProfilesForHashes } from "../canonical-vocabulary.ts";
-// Privacy-safe brain admin snapshot publisher + LastDB deliver dogfood.
+// Privacy-safe brain admin snapshot publisher and delivery payload builder.
 //
-// Mirrors the routines `publish-status` / `deliver-status` pattern: write a
-// slim Mini record (counts + short summaries only — NEVER full brain bodies),
-// then stage (and optionally approve) a delivery_slice to the existing admin
-// kanban-consumer recipient.
+// Writes a slim LastDB record (counts and short summaries only — NEVER full
+// brain bodies) and stages (or optionally approves) a delivery_slice for an
+// enrolled admin recipient.
 
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 
 import { BrainError, newReadClientFromCfg, type NodeClient, type QueryRow, type Verbose } from "../client.ts";
 import { writeConfig, type Config } from "../config.ts";
@@ -51,7 +48,7 @@ export type BrainAdminSnapshot = {
   /** Live open-decisions ledger lines: slug + short title only (no bodies). */
   open_decisions: Array<{ slug: string; title: string; status: string }>;
   active_programs_head: Array<{ slug: string; title: string; status: string; lines: string[] }>;
-  /** Recent heartbeats: routine slug / timestamp / ok|noop|error token. */
+  /** Recent heartbeats: entry slug / timestamp / ok|noop|error token. */
   recent_heartbeats: Array<{ slug: string; ts: string; ok: string }>;
 };
 
@@ -334,7 +331,7 @@ export function snapshotToFields(snapshot: BrainAdminSnapshot): Record<string, s
   };
 }
 
-/** Parse one routine-heartbeats body line: `<slug> <ts> <ok> …`. */
+/** Parse one heartbeat log line: `<slug> <ts> <ok> …`. */
 export function parseHeartbeatLine(line: string): { slug: string; ts: string; ok: string } | null {
   const trimmed = line.trim();
   if (!trimmed) return null;
@@ -489,13 +486,8 @@ async function buildRecentHeartbeats(
   _node: NodeClient,
   _cfg: Config,
 ): Promise<BrainAdminSnapshot["recent_heartbeats"]> {
-  // Heartbeats live on the filesystem (not LastDB). Prefer env override, then
-  // ~/.last-stack/logs/routine-heartbeats.log.
-  const path =
-    process.env.LAST_STACK_HEARTBEATS_FILE ||
-    process.env.ROUTINES_HEARTBEATS_FILE ||
-    join(homedir(), ".last-stack", "logs", "routine-heartbeats.log");
-  if (!existsSync(path)) return [];
+  const path = process.env.BRAIN_HEARTBEATS_FILE?.trim();
+  if (!path || !existsSync(path)) return [];
   let body = "";
   try {
     body = readFileSync(path, "utf8");
