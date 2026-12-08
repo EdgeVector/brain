@@ -5,7 +5,7 @@
     "": {
       "name": "brain",
       "dependencies": {
-        "@lastdb/app-sdk": "0.27.0",
+        "@lastdb/app-sdk": "0.28.0",
         "@modelcontextprotocol/sdk": "^1.29.0",
         "@sentry/node": "^10.65.0",
         "zod": "^4.4.3",
@@ -27,7 +27,7 @@
 
     "@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.5.5", "", {}, "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og=="],
 
-    "@lastdb/app-sdk": ["@lastdb/app-sdk@0.27.0", "", {}, "sha512-BOUpgphyAeK6BBS9jMrU62jtQzppVCegqlE1mdZtUHJcPUUWFtMXVz8K9dx3qE1bNp9FNIQp6ZMHHfV3uZC2JQ=="],
+    "@lastdb/app-sdk": ["@lastdb/app-sdk@0.28.0", "", {}, "sha512-F8bfv07WCI6sGCnlEWUBzA1GaUHUpcgUiXFOJbCK28qJwCVOehxQcuZ843fvI8aWzF+UUSS2zgfCjtNEFV8ZDA=="],
 
     "@modelcontextprotocol/sdk": ["@modelcontextprotocol/sdk@1.29.0", "", { "dependencies": { "@hono/node-server": "^1.19.9", "ajv": "^8.17.1", "ajv-formats": "^3.0.1", "content-type": "^1.0.5", "cors": "^2.8.5", "cross-spawn": "^7.0.5", "eventsource": "^3.0.2", "eventsource-parser": "^3.0.0", "express": "^5.2.1", "express-rate-limit": "^8.2.1", "hono": "^4.11.4", "jose": "^6.1.3", "json-schema-typed": "^8.0.2", "pkce-challenge": "^5.0.0", "raw-body": "^3.0.0", "zod": "^3.25 || ^4.0", "zod-to-json-schema": "^3.25.1" }, "peerDependencies": { "@cfworker/json-schema": "^4.1.1" }, "optionalPeers": ["@cfworker/json-schema"] }, "sha512-zo37mZA9hJWpULgkRpowewez1y6ML5GsXJPY8FI0tBBCd77HEvza4jDqRKOXgHNn867PVGCyTdzqpz0izu5ZjQ=="],
 
