@@ -26,12 +26,9 @@
  * could block for four minutes with nothing named.
  *
  * That is not hypothetical. On 2026-09-03 a slow spawn held `brain ask` for
- * 35.1 s; the harness backgrounded the call at 45 s, and two routines
- * (`pr-reaper`, `owner-lastdb-data-lifecycle`) then sat to their 50-minute
- * timeouts waiting on a background task a one-turn dispatch can never receive.
- * Node service time for the same call was 5.5 s, so nothing was wrong with the
- * database
- * (`papercut-brain-ask-pre-send-35s-exceeds-agent-45s-bash-timeout-routines-idle-to-50-min-timeout-20260903`).
+ * 35.1 s; the caller's shell command timed out at 45 s, leaving downstream
+ * automation waiting until its 50-minute timeout while node service time
+ * was only 5.5 s.
  *
  * So: a per-spawn deadline of 10 s (100x the measured cost) and a cumulative
  * budget of 20 s across the whole CLI invocation, both overridable. Blowing
@@ -58,8 +55,10 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { constants as fsConstants, readdirSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import { connect } from "@lastdb/app-sdk";
-import { BrainError } from "./client.ts";
+import { brainHomeBase, BrainError } from "./client.ts";
 import { BRAIN_INDEX_COMMAND, LASTSEEK_APP_NAME } from "./lastseek-schemas.ts";
 import { beginFetch, endFetch, beginSubprocess, endSubprocess, subprocessMsSoFar } from "./slow-call.ts";
 
@@ -153,8 +152,174 @@ export class LastSeekUnknownSchemaError extends Error {
   }
 }
 
-export function lastSeekBin(): string {
-  return process.env.LASTSEEK_BIN?.trim() || "lastseek";
+function readJsonObject(path: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveUserHome(): string | null {
+  const envHome = process.env.HOME?.trim();
+  if (envHome && envHome !== "undefined" && envHome !== "null" && isAbsolute(envHome)) {
+    return envHome;
+  }
+  try {
+    return brainHomeBase();
+  } catch {
+    return null;
+  }
+}
+
+function resolveAppsRoot(home: string | null): string | null {
+  const explicit = process.env.LASTDB_APPS_ROOT?.trim();
+  if (explicit) return explicit;
+  return home ? join(home, ".local", "share", "lastdb-apps") : null;
+}
+
+function isExecutableFile(path: string): boolean {
+  try {
+    const st = statSync(path);
+    if (!st.isFile()) return false;
+    return process.platform === "win32" || (st.mode & (fsConstants.S_IXUSR | fsConstants.S_IXGRP | fsConstants.S_IXOTH)) !== 0;
+  } catch {
+    return false;
+  }
+}
+
+function isSearchPlaneReceipt(receipt: Record<string, unknown>): boolean {
+  if (receipt.inactive === true) return false;
+  const appId =
+    typeof receipt.app_id === "string"
+      ? receipt.app_id.trim()
+      : typeof (receipt.listing as Record<string, unknown> | undefined)?.app_id === "string"
+        ? ((receipt.listing as Record<string, unknown>).app_id as string).trim()
+        : "";
+  if (!appId || appId === LASTSEEK_APP_NAME) return false;
+
+  const listing = receipt.listing;
+  if (!listing || typeof listing !== "object" || Array.isArray(listing)) return false;
+  const listingObj = listing as Record<string, unknown>;
+  if (typeof listingObj.status === "string" && listingObj.status !== "listed") return false;
+
+  const access = listingObj.access;
+  if (!access || typeof access !== "object" || Array.isArray(access)) return false;
+  const accessObj = access as Record<string, unknown>;
+
+  const readKeys =
+    accessObj.read && typeof accessObj.read === "object" && !Array.isArray(accessObj.read)
+      ? Object.keys(accessObj.read as Record<string, unknown>)
+      : Array.isArray(accessObj.read)
+        ? accessObj.read.filter((item): item is string => typeof item === "string")
+        : [];
+  const readsBrainSchemas = readKeys.some((key) => key.startsWith(`${LASTSEEK_APP_NAME}/`));
+  if (!readsBrainSchemas) return false;
+
+  const write = accessObj.write;
+  const writeCount = Array.isArray(write)
+    ? write.length
+    : write && typeof write === "object"
+      ? Object.keys(write as Record<string, unknown>).length
+      : 0;
+  if (writeCount > 0) return false;
+
+  const extensions = Array.isArray(accessObj.extensions) ? accessObj.extensions : [];
+  return extensions.includes("changes");
+}
+
+function resolveReceiptCommand(currentDir: string, home: string | null, useLauncherLinks: boolean): string | null {
+  const sourceDir = join(currentDir, "source");
+  const manifest = readJsonObject(join(sourceDir, "lastdb-app.json"));
+  if (!manifest) return null;
+
+  const install = manifest.install;
+  const links =
+    install && typeof install === "object" && !Array.isArray(install) && Array.isArray((install as Record<string, unknown>).links)
+      ? ((install as Record<string, unknown>).links as unknown[])
+      : [];
+
+  if (useLauncherLinks && home) {
+    for (const item of links) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const command = (item as Record<string, unknown>).command;
+      if (typeof command !== "string") continue;
+      const trimmed = command.trim();
+      if (!trimmed || trimmed.includes("/") || trimmed.includes("\\") || trimmed.endsWith("-mcp")) continue;
+      const launcherPath = join(home, ".local", "bin", trimmed);
+      if (isExecutableFile(launcherPath)) return launcherPath;
+    }
+  }
+
+  const relativeBins: string[] = [];
+  for (const item of links) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const link = item as Record<string, unknown>;
+    const command = typeof link.command === "string" ? link.command.trim() : "";
+    const src = typeof link.source === "string" ? link.source.trim() : "";
+    if (src && !command.endsWith("-mcp")) relativeBins.push(src);
+  }
+  const run = manifest.run;
+  if (run && typeof run === "object" && !Array.isArray(run)) {
+    const runObj = run as Record<string, unknown>;
+    if (runObj.runtime === "command" && typeof runObj.entrypoint === "string" && runObj.entrypoint.trim()) {
+      relativeBins.push(runObj.entrypoint.trim());
+    }
+  }
+
+  const resolvedSourceDir = resolve(sourceDir);
+  for (const rel of relativeBins) {
+    if (isAbsolute(rel)) continue;
+    const candidate = resolve(resolvedSourceDir, rel);
+    if (!candidate.startsWith(resolvedSourceDir + sep)) continue;
+    if (isExecutableFile(candidate)) return candidate;
+  }
+  return null;
+}
+
+function resolveSearchPlaneBinFromReceipts(): string | null {
+  const home = resolveUserHome();
+  const appsRoot = resolveAppsRoot(home);
+  if (!appsRoot) return null;
+
+  const defaultAppsRoot = home ? join(home, ".local", "share", "lastdb-apps") : null;
+  const useLauncherLinks = Boolean(defaultAppsRoot && resolve(appsRoot) === resolve(defaultAppsRoot));
+
+  let entries: string[];
+  try {
+    entries = readdirSync(appsRoot, { withFileTypes: true })
+      .filter((entry) => {
+        if (entry.name === LASTSEEK_APP_NAME) return false;
+        if (entry.isDirectory()) return true;
+        try {
+          return statSync(join(appsRoot, entry.name)).isDirectory();
+        } catch {
+          return false;
+        }
+      })
+      .map((entry) => entry.name)
+      .sort();
+  } catch {
+    return null;
+  }
+
+  for (const dirName of entries) {
+    const currentDir = join(appsRoot, dirName, "current");
+    const receipt = readJsonObject(join(currentDir, "lastdb-app-install.json"));
+    if (!receipt || !isSearchPlaneReceipt(receipt)) continue;
+    const bin = resolveReceiptCommand(currentDir, home, useLauncherLinks);
+    if (bin) return bin;
+  }
+  return null;
+}
+
+export function lastSeekBin(): string | null {
+  const explicit = process.env.LASTSEEK_BIN?.trim();
+  if (explicit) return explicit;
+  return resolveSearchPlaneBinFromReceipts();
 }
 
 type LastSeekSpawn = {
@@ -167,20 +332,28 @@ type LastSeekSpawn = {
 
 /** Environment for a LastSeek command.
  *
- * LastSeek is another app. Its own launcher sets LASTDB_APP and
- * LASTDB_SOCKET_PATH. Brain does not hand over its own.
+ * LastSeek is another app. Its own launcher sets LASTDB_APP,
+ * LASTDB_SOCKET_PATH, and LASTDB_APP_DATA. Brain does not hand over its own.
  */
 export function lastSeekChildEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const next: NodeJS.ProcessEnv = { ...env };
   delete next.LASTDB_APP;
   delete next.LASTDB_SOCKET_PATH;
+  delete next.LASTDB_APP_DATA;
   return next;
 }
 
 function spawnLastSeek(args: string[], env: NodeJS.ProcessEnv, label: string): LastSeekSpawn {
+  const bin = lastSeekBin();
+  if (!bin) {
+    const error = Object.assign(new Error("search plane is not installed"), {
+      code: "ENOENT",
+    }) as NodeJS.ErrnoException;
+    return { status: null, stdout: "", stderr: "", timedOut: false, error };
+  }
   const timeoutMs = lastSeekTimeoutMs();
   const started = beginSubprocess();
-  const result = spawnSync(lastSeekBin(), args, {
+  const result = spawnSync(bin, args, {
     encoding: "utf8",
     env: lastSeekChildEnv(env),
     timeout: timeoutMs > 0 ? timeoutMs : undefined,

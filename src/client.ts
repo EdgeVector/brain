@@ -309,7 +309,7 @@ export function timeoutError(
     code: "service_timeout",
     // No DOCTOR_TIP here. A timeout means BUSY, not down, and the standing
     // workspace rule is: do not run doctor/restart for a timeout — retry, and
-    // name the load with `lastdb admin ops`. The tip sent routines toward doctor on
+    // name the load with `lastdb admin ops`. The tip sent automated callers toward doctor on
     // every busy read (papercut-brain-busy-timeout-suggests-doctor-20260922).
     message: `node did not respond within ${timeoutMs}ms (${method} ${path}) — busy, not down: retry with backoff; \`lastdb admin ops\` names the load. Do not run doctor or restart for a timeout.`,
     hint: timeoutHint(),
@@ -1859,7 +1859,7 @@ const NODE_ERROR_RULES: NodeErrorRule[] = [
   // A field value over the node's hard size limit (fold#870). The node answers
   // `413 {"error":"field_value_too_large","size":N,"limit":M,...}` and stores
   // nothing. Without this rule that lands as a generic `node_http_413` whose
-  // text names neither the record nor the remedy, so a routine that grows one
+  // text names neither the record nor the remedy, so an automated caller that grows one
   // record by `brain append` on every fire keeps retrying the same write until
   // someone reads the node log (Sentry 7644788289: 214 rejections on the
   // brain's Reference schema, 2026-07-31 → 2026-09-06, every one the same

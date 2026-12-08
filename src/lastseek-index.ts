@@ -77,11 +77,14 @@ export function requestLastSeekIndex(opts: {
   for (const schema of schemas) args.push("--schema", schema);
   if (opts.wait) args.push("--wait");
 
+  const bin = lastSeekBin();
+  if (!bin) return { kind: "missing" };
+
   // The search deadline bounds the non-waiting call, which returns at once.
   // `--wait` stays until LastSeek exits; that build is not a search.
   const timeoutMs = opts.wait ? 0 : lastSeekTimeoutMs();
   const started = beginSubprocess();
-  const result = spawnSync(lastSeekBin(), args, {
+  const result = spawnSync(bin, args, {
     encoding: "utf8",
     env: lastSeekChildEnv(),
     timeout: timeoutMs > 0 ? timeoutMs : undefined,
