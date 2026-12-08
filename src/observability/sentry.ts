@@ -27,8 +27,8 @@ export function parseObsSentryDsn(raw: string): string | null {
   const dsn = raw.trim();
   if (!dsn) return null;
 
-  // Host env often injects unresolved secret locators (routinesd). Never hand
-  // these to the SDK — it only accepts https DSNs and logs on failure.
+  // Host env can inject unresolved secret locators. Never hand these to the
+  // SDK — it only accepts https DSNs and logs on failure.
   if (dsn.startsWith("lastsecrets://") || dsn.startsWith("lastsecrets:")) {
     return null;
   }
@@ -60,7 +60,7 @@ function warnInvalidDsn(
   raw: string,
   env: Record<string, string | undefined>,
 ): void {
-  // Default path is silent. A lastsecrets locator is expected in routine
+  // Default path is silent. A lastsecrets locator is expected in non-interactive
   // shells; printing it on every CLI is what poisons `2>&1 | jq` pipelines.
   if (!debugObsEnabled(env)) return;
   // stderr only — never stdout (JSON CLIs). Do not echo the full raw value
