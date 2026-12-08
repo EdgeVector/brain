@@ -1,6 +1,6 @@
 {
   "name": "brain",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "brain \u2014 a CLI brain over LastDB (design, task, concept, preference, reference, agent, project, spike, sop, decision) with semantic search and an MCP agent surface",
   "license": "Apache-2.0",
   "type": "module",
@@ -46,7 +46,7 @@
     "typescript": "^5.6.0"
   },
   "dependencies": {
-    "@lastdb/app-sdk": "0.26.0",
+    "@lastdb/app-sdk": "0.27.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@sentry/node": "^10.65.0",
     "zod": "^4.4.3"
