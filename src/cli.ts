@@ -86,7 +86,7 @@ import {
 // missing flag value). Distinct from exit 1, which means an operational
 // failure — "the work couldn't be done" (record not found on a reachable
 // node, node unreachable, write/consent failure, non-2xx from `raw`). Help
-// and bare invocation stay 0. Mirrors the sibling fkanban CLI's contract so a
+// and bare invocation stay 0. Follows a consistent CLI exit contract so a
 // script or agent wrapping brain can tell "fix my invocation" apart from
 // "the node is down / record missing / retry".
 export const USAGE_ERROR = 2;
@@ -808,7 +808,7 @@ brain admin-snapshot deliver [--slug SLUG] [--dry-run] [--json] [--approve]
 
 Publish a privacy-safe Brain admin snapshot into the internal
 BrainAdminSnapshot schema, or stage/approve a LastDB deliver of that slice to
-the existing admin kanban-consumer. Payload is counts and short summaries only:
+an enrolled admin recipient. Payload is counts and short summaries only:
 type counts, open-decisions live lines (slug/title), active-programs rollup
 head, recent heartbeats (slug/ts/ok), and captured_at. NEVER full brain bodies.
 
@@ -817,16 +817,14 @@ head, recent heartbeats (slug/ts/ok), and captured_at. NEVER full brain bodies.
   --json                   emit structured result (schema hash, snapshot, delivery)
   --approve                after stage, approve-send the delivery (deliver only)
   --max-records            deliver leg max records (default: 5)
-  --recipient-pubkey       admin kanban-consumer ed25519 public key
-  --messaging-public-key   admin kanban-consumer x25519 messaging public key
-  --messaging-pseudonym    admin kanban-consumer messaging pseudonym
+  --recipient-pubkey       admin recipient ed25519 public key
+  --messaging-public-key   admin recipient x25519 messaging public key
+  --messaging-pseudonym    admin recipient messaging pseudonym
   --recipient-name         optional display name for the staged delivery
 
 Recipient flags may also be supplied via BRAIN_ADMIN_RECIPIENT_PUBKEY,
 BRAIN_ADMIN_MESSAGING_PUBLIC_KEY, BRAIN_ADMIN_MESSAGING_PSEUDONYM, and
-BRAIN_ADMIN_RECIPIENT_NAME (or the ROUTINES_ADMIN_* aliases used by routines
-deliver-status). Reuses the existing kanban-consumer identity — no second
-consumer enroll is required.`,
+BRAIN_ADMIN_RECIPIENT_NAME.`,
   index: `brain index [--wait]
 
 Name every record schema Brain passes to \`lastseek search --schema\` and
@@ -1269,7 +1267,7 @@ export async function main(argv: Argv): Promise<number> {
       return USAGE_ERROR;
     }
     // A top-level create-verb (`new`/`create`/`add`) is muscle memory from
-    // git/gh/cargo/npm/fkanban, but brain creates records *per type*
+    // git/gh/cargo/npm, but brain creates records *per type*
     // (`<type> new <slug>`). Pure Levenshtein lands these on an unrelated read
     // verb (`new`→`get`, `add`→`ask`) — a misleading suggestion is worse than
     // none on the highest-traffic new-dev action. Point at the real create
@@ -1359,7 +1357,7 @@ const COMPOUND_COMMANDS: readonly string[] = RECORD_TYPES.map(
 );
 
 // Top-level record-creation synonyms a new dev reaches for by analogy with
-// other CLIs (git/gh/cargo/npm/fkanban). None is a real brain command —
+// other CLIs (git/gh/cargo/npm). None is a real brain command —
 // records are created via `<type> new <slug>` — so these get a targeted
 // create-family hint instead of a misleading nearest-match (see the unknown-
 // command handler above).
@@ -3350,23 +3348,19 @@ async function runAdminSnapshot(args: Argv, verbose: Verbose): Promise<number> {
     recipientPubkey: firstNonEmpty(
       values["recipient-pubkey"],
       process.env.BRAIN_ADMIN_RECIPIENT_PUBKEY,
-      process.env.ROUTINES_ADMIN_RECIPIENT_PUBKEY,
     ),
     messagingPublicKey: firstNonEmpty(
       values["messaging-public-key"],
       process.env.BRAIN_ADMIN_MESSAGING_PUBLIC_KEY,
-      process.env.ROUTINES_ADMIN_MESSAGING_PUBLIC_KEY,
     ),
     messagingPseudonym: firstNonEmpty(
       values["messaging-pseudonym"],
       process.env.BRAIN_ADMIN_MESSAGING_PSEUDONYM,
-      process.env.ROUTINES_ADMIN_MESSAGING_PSEUDONYM,
     ),
     recipientDisplayName:
       firstNonEmpty(
         values["recipient-name"],
         process.env.BRAIN_ADMIN_RECIPIENT_NAME,
-        process.env.ROUTINES_ADMIN_RECIPIENT_NAME,
       ) || undefined,
   };
   const missing = [
@@ -3379,9 +3373,8 @@ async function runAdminSnapshot(args: Argv, verbose: Verbose): Promise<number> {
       code: "missing_slug",
       message:
         `missing ${missing.map(([flag]) => flag).join(", ")} ` +
-        `(or BRAIN_ADMIN_RECIPIENT_PUBKEY / BRAIN_ADMIN_MESSAGING_PUBLIC_KEY / BRAIN_ADMIN_MESSAGING_PSEUDONYM; ` +
-        `ROUTINES_ADMIN_* aliases also accepted)`,
-      hint: "Use the public keys from the enrolled admin kanban-consumer bundle — same recipient as kanban/routines deliver.",
+        `(or BRAIN_ADMIN_RECIPIENT_PUBKEY / BRAIN_ADMIN_MESSAGING_PUBLIC_KEY / BRAIN_ADMIN_MESSAGING_PSEUDONYM)`,
+      hint: "Use the public keys from the enrolled admin recipient bundle.",
     });
   }
 
