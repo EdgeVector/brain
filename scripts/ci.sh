@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 shopt -s nullglob 2>/dev/null || true
 
 echo "== shell syntax =="
-for f in .lastgit/*.sh bin/* scripts/*.sh; do
+for f in bin/* scripts/*.sh; do
   [ -f "$f" ] || continue
   case "$f" in
     *.sh|bin/brain|bin/brain-mcp)
@@ -45,4 +45,4 @@ jq -e --arg version "$want_version" '
   exit 1
 }
 
-echo "lastgit ci gate PASSED"
+echo "ci gate PASSED"
