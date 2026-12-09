@@ -1,6 +1,20 @@
 {
   "app_id": "brain",
-  "version": "1.0.5",
+  "version": "1.0.6",
+  "skills": {
+    "brain-find-knowledge": {
+      "path": "skills/brain-find-knowledge/SKILL.md",
+      "description": "Find and verify Brain decisions, notes, designs, and project context using typed reads and ranked search."
+    },
+    "brain-maintain-knowledge": {
+      "path": "skills/brain-maintain-knowledge/SKILL.md",
+      "description": "Create or update durable Brain knowledge, append decisions and rationale, and verify typed records without duplicating them."
+    },
+    "brain-manage-attachments": {
+      "path": "skills/brain-manage-attachments/SKILL.md",
+      "description": "Attach and retrieve files on existing Brain notes, designs, and decisions using Brain's native file commands."
+    }
+  },
   "audience": "public",
   "source": "https://github.com/EdgeVector/brain.git",
   "metadata": {

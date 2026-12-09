@@ -1,0 +1,11 @@
+---
+name: brain-find-knowledge
+description: "Find and verify Brain decisions, notes, designs, and project context using typed reads and ranked search."
+---
+
+# Find knowledge
+
+- Start with a known slug and type. For example, `brain get "$slug" --type decision --json`. Use the record body and status from that read. If the same slug can name more than one record, keep its type with the slug.
+- For a topic, use `brain search "$query"` or `brain ask "$question"` and then read the relevant hits by typed slug. Pass `--expand` to `ask` only when query expansion is wanted. A fallback keyword result can still be followed by a point read.
+- Use `brain help <command>` for the installed command's filters. A list or ranked search is a bounded page or sample. Keep the cursor opaque. For a complete change or migration, use the exact source identities and follow all required pages or backlinks.
+- When a user names an organization, resolve its installed Brain binding and run the same read in that database through the Org launcher. An ordinary Brain invocation uses its current local context.
