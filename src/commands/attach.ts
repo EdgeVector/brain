@@ -197,7 +197,6 @@ export async function attachmentGetCmd(
     onResult?: (payload: AttachmentGetCmdResult) => void;
   },
 ): Promise<void> {
-  const print = resolvePrintSink(opts);
   const slug = normalizeSlug(opts.slug);
   const { node } = newWriteClientFromCfg(opts.cfg, opts.verbose);
   const resolved = await resolveBySlug({
