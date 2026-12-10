@@ -218,6 +218,9 @@ export async function attachmentGetCmd(
   }
   const blob = await getAttachmentBlob(node, opts.cfg, entry.blob_ref);
   const outPath = opts.output ?? entry.name;
+  // `-o -` reserves stdout for the attachment bytes. Completion text must not
+  // corrupt a redirected or piped binary stream.
+  const print = outPath === "-" ? (line: string) => console.error(line) : resolvePrintSink(opts);
   if (outPath !== "-" && existsSync(outPath) && opts.force !== true) {
     throw new BrainError({
       code: "attachment_output_exists",
