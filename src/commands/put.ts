@@ -42,6 +42,7 @@ import {
   buildResidentWritePlan,
   commitResidentWritePlan,
   recordFromPrimaryFields,
+  withConflictRetry,
 } from "../resident-write-plan.ts";
 
 export type PutOptions = {
@@ -257,24 +258,30 @@ export async function putCmd(opts: PutOptions): Promise<PutResult> {
   }
 
   const frontmatterEdges = Array.isArray(parsed.raw.edges) ? parsed.raw.edges : [];
-  const plan = await buildResidentWritePlan({
-    node,
-    cfg: opts.cfg,
-    type,
-    schemaHash: hash,
-    previous: existing,
-    next: desired,
-    primaryFields: fields,
-    frontmatterEdges,
-    now,
-    ...(opts.verbose ? { verbose: opts.verbose } : {}),
-  });
-  const receipt = await commitResidentWritePlan({
-    node,
-    plan,
-    type,
-    slug,
-    durable: opts.durable,
+  // Different records still share list and keyword pages. Rebuild those
+  // conditional projections after a concurrent writer changes one, just as
+  // append does, instead of failing this otherwise-independent put.
+  const { plan, receipt } = await withConflictRetry(async () => {
+    const plan = await buildResidentWritePlan({
+      node,
+      cfg: opts.cfg,
+      type,
+      schemaHash: hash,
+      previous: existing,
+      next: desired,
+      primaryFields: fields,
+      frontmatterEdges,
+      now,
+      ...(opts.verbose ? { verbose: opts.verbose } : {}),
+    });
+    const receipt = await commitResidentWritePlan({
+      node,
+      plan,
+      type,
+      slug,
+      durable: opts.durable,
+    });
+    return { plan, receipt };
   });
   const writeId = receipt.mutationIds[0];
   const durability = receipt.durability ?? "queued";
