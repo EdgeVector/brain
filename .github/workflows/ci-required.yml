@@ -1,7 +1,6 @@
 name: ci-required
 
 # Gate of record for EdgeVector/brain is GitHub (2026-09-30).
-# Brain: decision-2026-09-29-retire-lastgit-all-repos-to-github.
 # `check` runs scripts/ci.sh (shell syntax, frozen install, typecheck). CI runs
 # no tests; the tests were deleted on 2026-10-09. `node-proof` runs the app on a
 # real node started by `lastdb dev`, with the published SDK from the candidate lockfile.
