@@ -5,8 +5,7 @@
 //
 // Pattern status: brain's per-kind, purpose-split schemas are
 // grandfathered historical catalog identities. Do not copy this as the
-// default pattern for new apps; decision-2026-07-16-schema-identity-system-treatment
-// says new apps use starter templates plus an explicit `kind` field for
+// default pattern for new apps. New apps use starter templates plus an explicit `kind` field for
 // app-level meaning.
 //
 // brain registers one schema per record type, plus internal support schemas:
@@ -281,8 +280,7 @@ export const taskSchema: AddSchemaRequest = {
 // Per-kind schemas, structurally identical (7 fields) and distinguished
 // solely by descriptive_name + purpose_statement. This is retained for
 // brain's existing catalog identities; new apps should use schema starter
-// templates plus a `kind` discriminator per
-// decision-2026-07-16-schema-identity-system-treatment.
+// templates plus a `kind` discriminator.
 export const conceptSchema: AddSchemaRequest = phase6Schema(
   "Concept",
   "Reusable framework, pattern, or protocol recorded for cross-session reuse",
