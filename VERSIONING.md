@@ -42,7 +42,7 @@ The starting point is the accepted 0.13.1 source
 | Records | Preserve the ten record types, their fields and status meanings, per-type slug identity, timestamps, full-body reads, append semantics, shrink protection, links and attachment bytes/pointers. Mutations use the resolved primary identity and retain unrelated fields. |
 | Storage | Preserve every owned schema, canonical identity and field map in `lastdb-app.json`, record-key order, marked alternate fields, list pages, cursor meaning, body/chunk records and native file pointers. Field-definition reuse does not share record values. |
 | Configuration | Keep `configVersion: 4`, `storageModel: multi-key-v1`, schema addresses/identities and field aliases readable. Keep `BRAIN_CONFIG` precedence, launcher-provided `LASTDB_APP_DATA`, and SDK socket selection through `LASTDB_SOCKET_PATH` or `LASTDB_HOME`. Do not silently replace another configuration or initialize a different node. |
-| Dependencies | Keep the required app dependency map empty. Bun 1.3.10 and LastDB API 52 remain the declared minimums. LastSeek remains optional: `search` and `ask` use bounded keyword-head fallback when it is absent or not ready; `find` and explicit index operations report that they need it. |
+| Dependencies | The required app dependency map is `lastseek` `^0.3.8`, and access declares the `dependency_data` launcher extension so LastSeek can use its own data inside Brain's sandbox. Bun 1.3.10 remains the minimum; the LastDB release must grant `dependency_data`. `search` and `ask` still use bounded keyword-head fallback when the LastSeek index is not ready; `find` and explicit index operations report that they need it. |
 
 The contract includes supported argument aliases such as `-n`/`--limit`,
 `--expand`/`--llm`, the accepted `--no-llm` no-op, MCP `query`/`question`, and
@@ -92,3 +92,11 @@ the highest-ranked match for each record, so repeated fragments cannot consume
 several page positions. Primary keys, batched reads and response shapes remain
 unchanged. Qualification includes an ordinary append to the existing long
 generated record followed by raw LastSeek, normal and exact Brain searches.
+
+Brain 2.0.0 makes LastSeek a required dependency (Tom, 2026-12-11). Under the
+LastDB app sandbox an undeclared app cannot be run from Brain, so every
+`search` and `ask` had silently fallen back to keyword heads. Brain now
+declares `lastseek` `^0.3.8` and the `dependency_data` launcher extension,
+which lets LastSeek use its own data folder inside Brain's sandbox. Install
+asks for consent to the added extension. Records, schemas, keys,
+configuration and CLI/MCP shapes are unchanged.

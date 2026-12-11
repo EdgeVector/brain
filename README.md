@@ -17,8 +17,9 @@ compatibility commitment, independent of an app's age or registry channel.
 
 ## Install and configure
 
-Use Bun 1.3.10 or later and a compatible LastDB release with app API 52 or
-later. Install through the signed registry:
+Use Bun 1.3.10 or later and a LastDB release that grants the
+`dependency_data` launcher extension. Installing Brain also installs its
+LastSeek dependency. Install through the signed registry:
 
 ```sh
 lastdb app install brain --accept-install
@@ -111,10 +112,12 @@ keys, cursors and complete membership during any explicit conversion.
 
 ## Search and attachments
 
-LastSeek is optional. Brain requests an index during initialization without
+LastSeek is a required dependency. Brain declares the `dependency_data`
+launcher extension so LastSeek can use its own data folder inside Brain's
+sandbox. Brain requests an index during initialization without
 waiting; `brain index --wait` explicitly waits for its build. LastSeek owns its
 index directory. Brain reads ranked records from LastDB and falls back to
-bounded keyword heads when LastSeek is absent or not ready. `ask --expand`
+bounded keyword heads when the LastSeek index is not ready. `ask --expand`
 (alias `--llm`) opts into query expansion; the default needs no LLM key.
 `find` and explicit index operations report that they need LastSeek when it
 is unavailable. Ranking and membership can change with data and index state.

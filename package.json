@@ -1,6 +1,6 @@
 {
   "name": "brain",
-  "version": "1.0.6",
+  "version": "2.0.0",
   "description": "brain \u2014 a CLI brain over LastDB (design, task, concept, preference, reference, agent, project, spike, sop, decision) with semantic search and an MCP agent surface",
   "license": "Apache-2.0",
   "type": "module",
