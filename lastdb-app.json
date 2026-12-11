@@ -1,6 +1,6 @@
 {
   "app_id": "brain",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "skills": {
     "brain-find-knowledge": {
       "path": "skills/brain-find-knowledge/SKILL.md",
@@ -2399,8 +2399,6 @@
       "brain/BrainTokenSet",
       "brain/BrainBackfillCursor"
     ],
-    "extensions": [
-      "dependency_data"
-    ]
+    "extensions": []
   }
 }

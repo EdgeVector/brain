@@ -42,7 +42,7 @@ The starting point is the accepted 0.13.1 source
 | Records | Preserve the ten record types, their fields and status meanings, per-type slug identity, timestamps, full-body reads, append semantics, shrink protection, links and attachment bytes/pointers. Mutations use the resolved primary identity and retain unrelated fields. |
 | Storage | Preserve every owned schema, canonical identity and field map in `lastdb-app.json`, record-key order, marked alternate fields, list pages, cursor meaning, body/chunk records and native file pointers. Field-definition reuse does not share record values. |
 | Configuration | Keep `configVersion: 4`, `storageModel: multi-key-v1`, schema addresses/identities and field aliases readable. Keep `BRAIN_CONFIG` precedence, launcher-provided `LASTDB_APP_DATA`, and SDK socket selection through `LASTDB_SOCKET_PATH` or `LASTDB_HOME`. Do not silently replace another configuration or initialize a different node. |
-| Dependencies | The required app dependency map is `lastseek` `^0.3.8`, and access declares the `dependency_data` launcher extension so LastSeek can use its own data inside Brain's sandbox. Bun 1.3.10 remains the minimum; the LastDB release must grant `dependency_data`. `search` and `ask` still use bounded keyword-head fallback when the LastSeek index is not ready; `find` and explicit index operations report that they need it. |
+| Dependencies | The required app dependency map is `lastseek` `^0.3.8`. Brain runs the `lastseek` CLI, and LastSeek runs as itself with its own socket, grants and data folder. Bun 1.3.10 remains the minimum. `search` and `ask` still use bounded keyword-head fallback when the LastSeek index is not ready; `find` and explicit index operations report that they need it. |
 
 The contract includes supported argument aliases such as `-n`/`--limit`,
 `--expand`/`--llm`, the accepted `--no-llm` no-op, MCP `query`/`question`, and
@@ -100,3 +100,10 @@ declares `lastseek` `^0.3.8` and the `dependency_data` launcher extension,
 which lets LastSeek use its own data folder inside Brain's sandbox. Install
 asks for consent to the added extension. Records, schemas, keys,
 configuration and CLI/MCP shapes are unchanged.
+
+Brain 2.0.1 removes the `dependency_data` launcher extension from its access
+declaration (2026-12-11). A declared dependency is a plain dependency: Brain
+runs the `lastseek` CLI, and LastSeek runs with its own app id, socket, grants
+and data folder, which the LastDB launcher provides for every declared
+dependency. Brain's own access narrows; records, schemas, keys, configuration,
+dependencies and CLI/MCP shapes are unchanged.
