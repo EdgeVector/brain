@@ -306,7 +306,9 @@ jobs:
       # Warnings only until the latency workflow moves to `lastdb dev` (a later change makes it an error).
       - uses: EdgeVector/.github/app-ci-rules@9b01d69243aa1dabd02bef12f141fc8230a5a693
       - name: Check that CI points down the layers
-        uses: EdgeVector/.github/repo-layer-check@cdfc526f998ce1961183f4195458a4384356fd6a # warnings only
+        uses: EdgeVector/.github/repo-layer-check@cdfc526f998ce1961183f4195458a4384356fd6a
+        with:
+          fail-on-findings: "true"
 
   ci-required:
     name: ci-required
