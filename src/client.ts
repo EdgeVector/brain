@@ -686,11 +686,19 @@ export function newNodeClient(opts: {
       let results: ReadResult[] = [];
       // A read through a field whose key LastDB is still filling waits on the
       // node, then is refused with a retryable answer. Send it again.
+      // A transport deadline is the same kind of miss: the read is unchanged,
+      // sibling calls of the same shape return, and the timeout error says to
+      // retry. One extra attempt, after a short pause so the stalled socket
+      // can close.
       for (let attempt = 1; ; attempt += 1) {
         try {
           results = await sdk.read(chunk);
         } catch (err) {
           if (attempt < ALTERNATE_KEY_FILLING_ATTEMPTS && isKeyFilling(err)) continue;
+          if (attempt < READ_TIMEOUT_ATTEMPTS && err instanceof BrainError && err.code === "service_timeout") {
+            await new Promise((resolve) => setTimeout(resolve, READ_TIMEOUT_BACKOFF_MS));
+            continue;
+          }
           throw mapSdkDataError(err, url, "POST", "/v1/read");
         }
         if (attempt < ALTERNATE_KEY_FILLING_ATTEMPTS && results.some((result) => isKeyFilling(result))) continue;
@@ -1216,6 +1224,10 @@ function recentRead(wire: string): ReadItem {
 
 // The node waits up to 10 seconds for a fill, so a few attempts cover a long one.
 const ALTERNATE_KEY_FILLING_ATTEMPTS = 12;
+// A read that misses its transport deadline is sent once more. The deadline
+// already bounds each attempt; this is not a longer wait on the same socket.
+const READ_TIMEOUT_ATTEMPTS = 2;
+const READ_TIMEOUT_BACKOFF_MS = 250;
 
 function textCursor(value: string | null | undefined): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
