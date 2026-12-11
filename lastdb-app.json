@@ -1,6 +1,6 @@
 {
   "app_id": "brain",
-  "version": "1.0.6",
+  "version": "2.0.0",
   "skills": {
     "brain-find-knowledge": {
       "path": "skills/brain-find-knowledge/SKILL.md",
@@ -26,7 +26,9 @@
     "runtime": "bun",
     "entrypoint": "src/cli.ts"
   },
-  "dependencies": {},
+  "dependencies": {
+    "lastseek": "^0.3.8"
+  },
   "schemas": [
     {
       "name": "Design",
@@ -2397,6 +2399,8 @@
       "brain/BrainTokenSet",
       "brain/BrainBackfillCursor"
     ],
-    "extensions": []
+    "extensions": [
+      "dependency_data"
+    ]
   }
 }
