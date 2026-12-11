@@ -93,7 +93,7 @@ several page positions. Primary keys, batched reads and response shapes remain
 unchanged. Qualification includes an ordinary append to the existing long
 generated record followed by raw LastSeek, normal and exact Brain searches.
 
-Brain 2.0.0 makes LastSeek a required dependency (Tom, 2026-12-11). Under the
+Brain 2.0.0 makes LastSeek a required dependency (2026-12-11). Under the
 LastDB app sandbox an undeclared app cannot be run from Brain, so every
 `search` and `ask` had silently fallen back to keyword heads. Brain now
 declares `lastseek` `^0.3.8` and the `dependency_data` launcher extension,
