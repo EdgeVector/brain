@@ -10,10 +10,12 @@
 //   2. `brain raw`: a request with any method and the response headers (`rawNodeRequest`).
 //      The SDK transport sends GET and POST and returns no headers.
 //   3. A deadline that grows with the body size, slow-call accounting and verbose lines around
-//      each SDK request (`sdkNodeTransport`). The SDK has one fixed deadline per transport,
-//      and a per-request `timeoutMs` that this module sets.
+//      each SDK request (`sdkNodeTransport`). The request itself is `fetch` on the socket the
+//      SDK finds, with an abort deadline. The SDK's `node:http` transport does not settle when
+//      Bun destroys a unix-socket request on timeout (`error` is not emitted), so a read that
+//      passes the deadline keeps the process alive until something else kills it.
 // Everything else goes through the SDK client's `read` and `write`.
-import { connect, TransportError, udsTransport, type Transport } from "@lastdb/app-sdk";
+import { connect, TransportError, type Transport } from "@lastdb/app-sdk";
 
 import {
   connectionError,
@@ -62,8 +64,9 @@ export async function discoveredSocketPathOrUndefined(): Promise<string | undefi
 }
 
 /**
- * The SDK client's transport. Each request goes to the socket the SDK finds, through the SDK's own
- * socket transport, with a deadline scaled to the body size and brain's error mapping.
+ * The SDK client's transport. Each request goes to the socket the SDK finds, with a deadline
+ * scaled to the body size and brain's error mapping. The bytes are `fetch` with an abort
+ * deadline, not the SDK's `node:http` socket client.
  */
 export function sdkNodeTransport(
   baseUrl: string,
@@ -73,30 +76,41 @@ export function sdkNodeTransport(
   return {
     target: baseUrl,
     async send(method, path, options = {}) {
-      const body = options.body === undefined ? undefined : Buffer.from(JSON.stringify(options.body), "utf8");
-      const bodyBytes = body === undefined ? 0 : body.byteLength;
+      const bodyStr = options.body === undefined ? undefined : JSON.stringify(options.body);
+      const bodyBytes = bodyStr === undefined ? 0 : Buffer.byteLength(bodyStr);
+      // The SDK may pass its own timeoutMs. Brain's body-scaled deadline is the one that
+      // matches writes and the BRAIN_HTTP_TIMEOUT_MS override.
       const timeoutMs = writeTimeoutMs(bodyBytes);
-      let socketPath: string;
-      try {
-        socketPath = await discoverSocketPath();
-      } catch (err) {
-        throw connectionError(baseUrl, err, { socketCause: err });
+      const headers: Record<string, string> = { accept: "application/json", ...defaultHeaders, ...(options.headers ?? {}) };
+      if (bodyStr !== undefined && !Object.keys(headers).some((name) => name.toLowerCase() === "content-type")) {
+        headers["content-type"] = "application/json";
       }
-      verbose?.(`→ NODE ${method} ${path} [unix:${socketPath}]` + (body !== undefined ? ` bodyBytes=${bodyBytes}` : ""));
-      const transport = udsTransport(socketPath, defaultHeaders, { timeoutMs });
+      if (!Object.keys(headers).some((name) => name.toLowerCase() === "x-lastdb-request-id")) {
+        headers["x-lastdb-request-id"] = crypto.randomUUID();
+      }
+      verbose?.(`→ NODE ${method} ${path}` + (bodyStr !== undefined ? ` bodyBytes=${bodyBytes}` : ""));
       const slowCallStart = beginFetch();
       try {
-        const reply = await transport.send(method, path, {
-          ...(options.headers === undefined ? {} : { headers: options.headers }),
-          ...(body === undefined ? {} : { body, headers: { "content-type": "application/json", ...(options.headers ?? {}) } }),
+        const result = await boundedNodeFetch({
+          baseUrl,
+          path,
+          method,
+          body: bodyStr,
+          verbose,
+          headers,
           timeoutMs,
         });
-        verbose?.(`← NODE ${method} ${path} [unix:${socketPath}] status=${reply.status}`);
-        return reply;
+        verbose?.(`← NODE ${method} ${path} status=${result.status}`);
+        const retryAfter = retryAfterSeconds(result.headers);
+        return {
+          status: result.status,
+          ...(retryAfter === undefined ? {} : { retryAfter }),
+          body: decodeTransportBody(result.status, result.text, `${baseUrl}${path}`),
+        };
       } catch (err) {
-        if (err instanceof TransportError && err.kind === "timeout") throw timeoutError(path, method, timeoutMs, err);
-        if (err instanceof TransportError && err.kind === "connect") {
-          throw connectionError(baseUrl, err, { socketPath, socketCause: err, phase: "fetch" });
+        if (err instanceof BoundedFetchFailure) {
+          if (err.timeout) throw timeoutError(path, method, timeoutMs, err.cause);
+          throw connectionError(baseUrl, err.cause, err.failureCtx);
         }
         throw err;
       } finally {
@@ -104,6 +118,30 @@ export function sdkNodeTransport(
       }
     },
   };
+}
+
+function retryAfterSeconds(headers: Headers): number | undefined {
+  const raw = headers.get("retry-after");
+  if (raw == null || !/^\d+$/.test(raw.trim())) return undefined;
+  const seconds = Number(raw.trim());
+  return Number.isSafeInteger(seconds) ? seconds : undefined;
+}
+
+// Same non-JSON rule as the SDK transport: a 2xx body that is not JSON is a protocol
+// failure; any other status keeps the text so the caller can map the error.
+function decodeTransportBody(status: number, text: string, target: string): unknown {
+  if (text.length === 0) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    if (status >= 200 && status < 300) {
+      throw new TransportError(
+        `non-JSON response (${status}) from ${target}: ${text.slice(0, 200)}`,
+        "protocol",
+      );
+    }
+    return text;
+  }
 }
 
 export async function callNodeRaw(
