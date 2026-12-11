@@ -1,5 +1,11 @@
 # Brain
 
+**Save what you learn and find it again. Decisions, designs and references in LastDB, shared with your team, with a CLI and an MCP server for agents.**
+
+A [LastDB](https://lastdb.com) app. LastDB lets you build collaborative apps without running infrastructure.
+
+[App page](https://lastdb.com/apps/brain) · [All apps](https://lastdb.com/apps) · [Install LastDB](https://lastdb.com/docs/install) · [Build an app](https://lastdb.com/developer)
+
 Brain stores long-lived knowledge in LastDB and exposes it through a CLI and
 MCP server. Its ten record types are `design`, `task`, `concept`, `preference`,
 `reference`, `agent`, `project`, `spike`, `sop` and `decision`.
@@ -158,3 +164,11 @@ carry the evidence; raw captures do not belong in Git.
 
 LastDB builds and app product qualification run in CI. Tests and fixture
 harnesses are retired. See [VERSIONING.md](VERSIONING.md) for release criteria.
+
+## Contributing
+
+Open issues and pull requests in this repository. LastDB's
+[contributing guide](https://github.com/EdgeVector/lastdb/blob/main/CONTRIBUTING.md)
+and [code of conduct](https://github.com/EdgeVector/lastdb/blob/main/CODE_OF_CONDUCT.md)
+apply here too. Ask questions in
+[LastDB Discussions](https://github.com/EdgeVector/lastdb/discussions).
