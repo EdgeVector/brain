@@ -83,8 +83,9 @@ def app(args, node, destination, label, phase, samples=0, tag=None):
 
 def finish_setup(node, output):
     """Reclaim setup garbage once, outside the measured requests."""
-    flushed, _, _ = node.call("/api/db/flush", {})
-    if flushed.get("durable") is not True:
+    # POST /api/db/flush takes no body (contract: DbFlushReply).
+    flushed, _, _ = node.call("/api/db/flush", method="POST")
+    if flushed["durable"] is not True:
         raise RuntimeError("The app setup lacks a durable flush")
     save(output / "setup-cleanup.json", cleanup.request_and_wait(node))
 
@@ -94,7 +95,8 @@ def place_app_schemas(node, source):
 
     The lastdb CLI has no command that only places schemas from a source folder.
     `lastdb app install` installs a signed catalog release. The installer posts
-    each manifest entry once, and does not read the node first:
+    each manifest entry once, and does not read the node first, with the contract
+    request `AppDeclareSchemaRequest`:
 
         POST /api/apps/declare-schema
         {"app_id": <app id>, "schema": <entry with retention removed>}
@@ -131,11 +133,11 @@ def cloud_off(node, destination, phase):
     `cloud_sync` on `GET /api/status`: disconnected, accepting no captures, and idle.
     """
     status = node.call("/api/status")[0]["status"]["cloud_sync"]
-    if (status.get("connected") is not False or status.get("captures_accepted") is not False
-            or status.get("payment_hold") is not False or status.get("last_error") is not None
-            or status.get("databases") != {}):
+    if (status["connected"] is not False or status["captures_accepted"] is not False
+            or status["payment_hold"] is not False or status["last_error"] is not None
+            or status["databases"] != {}):
         raise RuntimeError("The generated node did not confirm that cloud sync stays OFF")
-    if "environment" not in status or status["environment"] is not None:
+    if status["environment"] is not None:
         raise RuntimeError("The generated node has a cloud connection")
     save(destination / f"cloud-off-{phase}.json", status)
 
@@ -146,11 +148,10 @@ def observed_daemon(node, destination, release):
     A released daemon reports the version of its release manifest as `build`. The lastdb-node action
     verified that manifest against the tag, the programs and the source commit before this script ran.
     """
-    version = json.loads((destination / "version.json").read_text())
-    reply = version.get("data", version) if isinstance(version, dict) else {}
-    if reply.get("build") != release:
+    reply = json.loads((destination / "version.json").read_text())  # the contract VersionReply
+    if reply["build"] != release:
         raise RuntimeError("The actual daemon is not the selected LastDB release")
-    return {"version": reply, "api_version": reply.get("api_version"), "home_format": node.home_format()}
+    return {"version": reply, "api_version": reply["api_version"], "home_format": node.home_format()}
 
 
 def run_case(args, Node, label, repeat):
@@ -195,7 +196,7 @@ def run_case(args, Node, label, repeat):
         else:
             for phase in ("create", "update", "delete", "verify", "partial", "reopen_partial"):
                 if phase in ("verify", "reopen_partial"):
-                    if node.call("/api/db/flush", {})[0].get("durable") is not True:
+                    if node.call("/api/db/flush", method="POST")[0]["durable"] is not True:
                         raise RuntimeError("The operational checkpoint lacks a durable flush")
                     node.stop()
                     node.start()

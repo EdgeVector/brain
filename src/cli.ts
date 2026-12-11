@@ -750,15 +750,16 @@ record type. Also appends/updates today's count in
 Exits non-zero if any check fails or the pollution probe FAILs.`,
   raw: `brain raw <method> <path> [body]
 
-Authenticated passthrough to the LastDB node over its Unix socket.
-\`/api/\` and \`/v1/\` paths are accepted (app read/write uses \`/v1/\`).
+Passthrough to the LastDB node over its Unix socket (the SDK's socket).
+GET and POST on \`/api/\` and \`/v1/\` paths are accepted (app read/write
+uses \`/v1/\`). The body must be the route's LastDB contract request.
 Body argument is treated as the literal request body; omit or pass \`-\`
 to read from stdin. Exits 0 on 2xx, 1 otherwise.
 
 Examples:
-  brain raw GET /api/system/auto-identity
+  brain raw GET /api/version
   brain raw GET /api/schemas
-  brain raw POST /v1/read '{"items":[]}'`,
+  brain raw POST /v1/read '{"reads":[{"schema":"brain/Concept","key":{"hash":"my-slug"}}]}'`,
   delete: `brain delete <slug> [--type T] [--force] [--json]
 brain delete --tag T [--type T] [--status S] [--yes] [--force] [--json]
 

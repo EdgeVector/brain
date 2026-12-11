@@ -1,6 +1,7 @@
 {
   "app_id": "brain",
-  "version": "2.0.1",
+  "version": "3.0.0",
+  "app_api_version": 2,
   "skills": {
     "brain-find-knowledge": {
       "path": "skills/brain-find-knowledge/SKILL.md",
@@ -72,36 +73,6 @@
         "knowledge_record_markdown": [
           "word"
         ]
-      },
-      "field_data_classifications": {
-        "knowledge_record_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_title": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_markdown": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_status": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_tag_labels": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
       },
       "field_keys": {
         "knowledge_record_updated_at": {
@@ -179,40 +150,6 @@
         "knowledge_record_markdown": [
           "word"
         ]
-      },
-      "field_data_classifications": {
-        "knowledge_record_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_title": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_markdown": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_status": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "parent_design_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_tag_labels": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
       },
       "field_keys": {
         "knowledge_record_updated_at": {
@@ -299,36 +236,6 @@
           "word"
         ]
       },
-      "field_data_classifications": {
-        "knowledge_record_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_title": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_markdown": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_status": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_tag_labels": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "field_keys": {
         "knowledge_record_updated_at": {
           "sorted": "largest_first"
@@ -402,36 +309,6 @@
         "knowledge_record_markdown": [
           "word"
         ]
-      },
-      "field_data_classifications": {
-        "knowledge_record_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_title": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_markdown": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_status": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_tag_labels": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
       },
       "field_keys": {
         "knowledge_record_updated_at": {
@@ -507,36 +384,6 @@
           "word"
         ]
       },
-      "field_data_classifications": {
-        "knowledge_record_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_title": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_markdown": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_status": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_tag_labels": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "field_keys": {
         "knowledge_record_updated_at": {
           "sorted": "largest_first"
@@ -610,36 +457,6 @@
         "knowledge_record_markdown": [
           "word"
         ]
-      },
-      "field_data_classifications": {
-        "knowledge_record_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_title": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_markdown": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_status": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_tag_labels": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
       },
       "field_keys": {
         "knowledge_record_updated_at": {
@@ -715,36 +532,6 @@
           "word"
         ]
       },
-      "field_data_classifications": {
-        "knowledge_record_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_title": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_markdown": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_status": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_tag_labels": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "field_keys": {
         "knowledge_record_updated_at": {
           "sorted": "largest_first"
@@ -819,36 +606,6 @@
           "word"
         ]
       },
-      "field_data_classifications": {
-        "knowledge_record_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_title": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_markdown": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_status": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_tag_labels": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "field_keys": {
         "knowledge_record_updated_at": {
           "sorted": "largest_first"
@@ -922,36 +679,6 @@
         "knowledge_record_markdown": [
           "word"
         ]
-      },
-      "field_data_classifications": {
-        "knowledge_record_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_title": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_markdown": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_status": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_tag_labels": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
       },
       "field_keys": {
         "knowledge_record_updated_at": {
@@ -1039,52 +766,6 @@
           "word"
         ]
       },
-      "field_data_classifications": {
-        "knowledge_record_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_title": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_markdown": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_status": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "north_star_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "decision_gate_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "decision_maker_identifier": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "decision_date_text": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_tag_labels": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "field_keys": {
         "knowledge_record_updated_at": {
           "sorted": "largest_first"
@@ -1171,28 +852,6 @@
           "metadata"
         ]
       },
-      "field_data_classifications": {
-        "tag_lookup_key": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "tag_label": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "tagged_record_references": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "tag_membership_list_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "tag_membership_list_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "record_keys": {
         "primary": {
           "kind": "hash"
@@ -1249,24 +908,6 @@
           "metadata"
         ]
       },
-      "field_data_classifications": {
-        "tag_membership_bucket_key": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "tag_membership_entry_key": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "tag_label_excerpt": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "tag_membership_copy_state_json": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "record_keys": {
         "primary": {
           "kind": "hash_range",
@@ -1316,40 +957,6 @@
         "open_decision_list_json": "a JSON-encoded list of open decision slugs and titles",
         "active_program_summary_list_json": "a JSON-encoded list of summaries of active programs",
         "recent_heartbeat_event_list_json": "a JSON-encoded list of recent heartbeat event identifiers, times and outcomes"
-      },
-      "field_data_classifications": {
-        "knowledge_snapshot_id": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "snapshot_producer_app_id": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "snapshot_schema_version_text": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "snapshot_captured_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_type_counts_json": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "open_decision_list_json": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "active_program_summary_list_json": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "recent_heartbeat_event_list_json": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
       },
       "record_keys": {
         "primary": {
@@ -1432,36 +1039,6 @@
           "metadata"
         ]
       },
-      "field_data_classifications": {
-        "attachment_lookup_key": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_type": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "attachment_file_names": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "attachment_metadata_list_json": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "attachment_list_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "attachment_list_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "record_keys": {
         "primary": {
           "kind": "hash"
@@ -1527,28 +1104,6 @@
           "metadata"
         ]
       },
-      "field_data_classifications": {
-        "file_content_sha256_hex": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "file_size_bytes_decimal_text": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "file_media_type": {
-          "sensitivity_level": 0,
-          "data_domain": "media"
-        },
-        "file_content_base64": {
-          "sensitivity_level": 0,
-          "data_domain": "binary"
-        },
-        "file_record_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "record_keys": {
         "primary": {
           "kind": "hash"
@@ -1604,24 +1159,6 @@
           "no_index",
           "metadata"
         ]
-      },
-      "field_data_classifications": {
-        "file_content_sha256_hex": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "file_size_bytes_decimal_text": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "file_media_type": {
-          "sensitivity_level": 0,
-          "data_domain": "media"
-        },
-        "file_record_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
       },
       "file_required": true,
       "record_keys": {
@@ -1707,40 +1244,6 @@
           "metadata"
         ]
       },
-      "field_data_classifications": {
-        "knowledge_text_file_lookup_key": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_type": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_text_source_local_field_name": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "file_content_sha256_hex": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "file_size_bytes_decimal_text": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_text_file_created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_text_file_updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "file_required": true,
       "record_keys": {
         "primary": {
@@ -1808,28 +1311,6 @@
           "metadata"
         ]
       },
-      "field_data_classifications": {
-        "knowledge_text_file_lookup_key": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_text_chunk_position_text": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_text_chunk_utf8_text": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "file_content_sha256_hex": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "file_size_bytes_decimal_text": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "record_keys": {
         "primary": {
           "kind": "hash_range",
@@ -1880,20 +1361,6 @@
           "metadata"
         ]
       },
-      "field_data_classifications": {
-        "knowledge_list_scope_key": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_list_page_key": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_list_page_json": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "record_keys": {
         "primary": {
           "kind": "hash_range",
@@ -1942,20 +1409,6 @@
           "metadata"
         ]
       },
-      "field_data_classifications": {
-        "knowledge_list_locator_scope_key": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_list_record_reference": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_list_record_page_id": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "record_keys": {
         "primary": {
           "kind": "hash_range",
@@ -1989,12 +1442,6 @@
           "no_index",
           "metadata"
         ]
-      },
-      "field_data_classifications": {
-        "knowledge_list_record_page_id": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
       },
       "record_keys": {
         "primary": {
@@ -2041,20 +1488,6 @@
           "metadata"
         ]
       },
-      "field_data_classifications": {
-        "knowledge_record_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_type_directory_marker": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_type_list_json": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "record_keys": {
         "primary": {
           "kind": "hash_range",
@@ -2095,16 +1528,6 @@
           "no_index",
           "metadata"
         ]
-      },
-      "field_data_classifications": {
-        "knowledge_count_scope_key": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_record_count_decimal_text": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
       },
       "record_keys": {
         "primary": {
@@ -2151,20 +1574,6 @@
           "no_index",
           "metadata"
         ]
-      },
-      "field_data_classifications": {
-        "knowledge_edge_set_scope_key": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_edge_set_head_marker": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_edge_reference_list_json": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
       },
       "record_keys": {
         "primary": {
@@ -2214,20 +1623,6 @@
           "metadata"
         ]
       },
-      "field_data_classifications": {
-        "knowledge_token_set_scope_key": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_token_set_head_marker": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_token_list_json": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "record_keys": {
         "primary": {
           "kind": "hash_range",
@@ -2275,20 +1670,6 @@
           "no_index",
           "metadata"
         ]
-      },
-      "field_data_classifications": {
-        "knowledge_backfill_scope_key": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_backfill_cursor_marker": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "knowledge_backfill_cursor_json": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
       },
       "record_keys": {
         "primary": {

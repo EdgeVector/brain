@@ -57,8 +57,9 @@
 import { spawnSync } from "node:child_process";
 import { constants as fsConstants, readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve, sep } from "node:path";
-import { connect } from "@lastdb/app-sdk";
+import { type SchemasListReply } from "@lastdb/app-sdk";
 import { brainHomeBase, BrainError } from "./client.ts";
+import { brainSdkClient, discoverSocketPath } from "./node-transport.ts";
 import { BRAIN_INDEX_COMMAND, LASTSEEK_APP_NAME } from "./lastseek-schemas.ts";
 import { beginFetch, endFetch, beginSubprocess, endSubprocess, subprocessMsSoFar } from "./slow-call.ts";
 
@@ -452,7 +453,7 @@ async function resolveHitAddresses(hits: LastSeekHit[], scopes?: readonly string
     code: "lastseek_schema_metadata",
     message: `Cannot resolve LastSeek results to Brain schema addresses: ${message}`,
   });
-  let reply: unknown;
+  let reply: SchemasListReply;
   const perCall = lastSeekTimeoutMs();
   const budget = envMs("LASTSEEK_BUDGET_MS", DEFAULT_BUDGET_MS);
   const remaining = budget > 0 ? Math.floor(budget - lastSeekMsSoFar()) : Infinity;
@@ -461,8 +462,11 @@ async function resolveHitAddresses(hits: LastSeekHit[], scopes?: readonly string
   const timeoutMs = Number.isFinite(deadline) ? Math.max(1, deadline) : undefined;
   const started = beginFetch();
   try {
-    const node = await connect({ appId: "brain", requireApiVersion: 0, timeoutMs });
-    reply = await node.databases({ action: "schemas", include_full: true }, timeoutMs);
+    discoverSocketPath();
+    reply = await brainSdkClient("brain").databasesSchemasAction(
+      { action: "schemas", include_full: true },
+      timeoutMs === undefined ? {} : { timeoutMs },
+    );
   } catch (error) {
     throw new BrainError({
       code: "lastseek_schema_metadata",
@@ -473,19 +477,14 @@ async function resolveHitAddresses(hits: LastSeekHit[], scopes?: readonly string
     schemaMetadataMs += Math.max(0, performance.now() - started);
     endFetch(started, "LastSeek schema metadata");
   }
-  if (!reply || typeof reply !== "object" || Array.isArray(reply)) throw failure("invalid metadata reply");
-  const body = reply as Record<string, unknown>;
-  if (body.ok !== true || body.full_included !== true || !Array.isArray(body.schemas)
-      || !Number.isSafeInteger(body.count) || body.count !== body.schemas.length) {
+  // The SDK checked the reply against the contract (`SchemasListReply`).
+  if (reply.ok !== true || reply.full_included !== true || reply.count !== reply.schemas.length) {
     throw failure("the node did not confirm complete full metadata");
   }
   const names = new Set<string>();
   const addresses = new Map<string, Set<string>>();
-  for (const value of body.schemas) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw failure("invalid schema entry");
-    const row = value as Record<string, unknown>;
-    if (typeof row.name !== "string" || row.name.length === 0
-        || typeof row.identity_hash !== "string" || row.identity_hash.length === 0
+  for (const row of reply.schemas) {
+    if (typeof row.identity_hash !== "string" || row.identity_hash.length === 0
         || names.has(row.name)) throw failure("missing or repeated schema identity");
     names.add(row.name);
     if (requested && !requested.has(row.name)) continue;

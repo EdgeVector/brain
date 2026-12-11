@@ -178,7 +178,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
     return finalize(checks, print, opts.json);
   }
   // The socket the SDK finds; unset when the SDK finds none.
-  const nodeSocketPath = await discoveredSocketPathOrUndefined();
+  const nodeSocketPath = discoveredSocketPathOrUndefined();
   const cfgIssues = validateConfigShape(cfg);
   if (cfgIssues.length > 0) {
     checks.push({
@@ -201,8 +201,6 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
     userHash: cfg.userHash,
     verbose,
     schemaFieldAliases:cfg.schemaFieldAliases,
-    // doctor describes an old node instead of refusing to look at it.
-    skipApiVersionGate: true,
   });
 
   // --usage diverts to the team-adoption report (G13). It needs a valid
@@ -247,7 +245,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
       name: "node-api-version",
       ok: true,
       tag: "SKIP",
-      detail: "Brain does not call GET /api/version.",
+      detail: "The generated LastDB client checks the contract on every call.",
     });
     checks.push({
       name: "node-provisioned",
@@ -267,7 +265,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
       name: "node-api-version",
       ok: true,
       tag: "SKIP",
-      detail: "Brain does not call GET /api/version.",
+      detail: "The generated LastDB client checks the contract on every call.",
     });
     checks.push(skippedByNodeUnreachable("node-provisioned"));
     verbose?.(`node-reachable: FAIL`);

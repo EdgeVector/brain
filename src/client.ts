@@ -1,39 +1,41 @@
 import { canonicalProfilesForHashes } from "./canonical-vocabulary.ts";
 import { coordinateId, expectationMatches, toAppMutation, type RecordPreimage } from "./complete-record.ts";
 import { ownedSchemas, viaName } from "./multi-key.ts";
-import { callNodeRaw, NodeSocketMissingError, parseJsonSafe, sdkNodeTransport } from "./node-transport.ts";
+import { brainSdkClient, jsonBytes, nodeCall, NodeSocketMissingError, parseJsonSafe, rawNodeRequest } from "./node-transport.ts";
 import { QUERY_PAGE_SIZE, queryPageSize } from "./query-page-size.ts";
 import { RECORD_BUDGET_BYTES, RECORD_CAP_BYTES, recordBudgetMessage, recordBytes } from "./record-cap.ts";
 export { QUERY_PAGE_SIZE };
-import { encodeFieldRequest, decodeFieldReply, fieldAliasTransport, type FieldAliasProfiles } from "./field-alias-transport.ts";
+import { encodeFieldRequest, decodeFieldReply, isFieldDataRoute, type FieldAliasProfiles } from "./field-alias-transport.ts";
 // Typed wrappers for the LastDB node.
 //
 // Node routes use the Unix socket. All errors flow through `mapError` so
 // every Error Registry row maps to an actionable message in one place.
 //
-// Record reads and writes go through the LastDB app API (`POST /v1/read` and
-// `POST /v1/write`). The restricted app socket serves only those routes.
-// Search still posts `/api/app/search` for a developer running on the owner
-// socket. Schema declaration, identity, version, and consent are not called.
+// Record reads and writes go through the generated LastDB client (`read` and
+// `write`, app API version 2). The restricted app socket serves only those routes.
+// Schema declaration, identity, version, and consent are not called.
 
 import { cpus, homedir, loadavg } from "node:os";
 import { isAbsolute } from "node:path";
 
 import {
   AppApiError,
-  isKeyFilling,
-  LastDbClient,
-  NodeTooOldError,
-  PermissionDeniedError,
-  RequestRejectedError,
+  ContractMismatchError,
+  resolveSocketPath,
+  SplitCallError,
   TransportError,
-  UnexpectedResponseError,
+  type Error as ContractError,
+  type KeyInput,
   type Range,
   type ReadItem,
+  type ReadReply,
+  type ReadRequest,
   type ReadResult,
   type Record as SdkRecord,
+  type VersionReply,
   type WriteItem,
-  type NodeVersion as SdkNodeVersion,
+  type WriteRequest,
+  type WriteResult,
 } from "@lastdb/app-sdk";
 
 import type { Config } from "./config.ts";
@@ -512,14 +514,9 @@ export type NodeClient = {
   // version on its node-reachable line; a failure here must NOT be treated as
   // the node being down (the auto-identity probe owns that verdict).
   health(): Promise<HealthResult>;
-  // GET /api/version — the client↔node compatibility handshake (app-sdk
-  // `version()`). A node that predates the route reports `apiVersion: 0`,
-  // `handshake: false`; never an error. `brain doctor` prints it. The gate
-  // that ENFORCES `MIN_LASTDB_API_VERSION` runs once per client before the
-  // first data request (see `requireNodeApiVersion` in `newNodeClient`).
-  // Optional on the type (like `declareAppSchema`) so the hand-written test
-  // doubles stay small; the real client always provides it.
-  nodeVersion?(): Promise<SdkNodeVersion>;
+  // GET /api/version (the SDK's `version()`). Brain does not call it on the
+  // app socket; the generated client checks the one version itself.
+  nodeVersion?(): Promise<VersionReply>;
   bootstrap(name: string): Promise<{ userHash: string }>;
   // App-identity consent handshake (app_identity v3.1). request-consent +
   // consent-status are the two app-driven steps; the owner grants out-of-band
@@ -637,8 +634,6 @@ export function newNodeClient(opts: {
   capability?: CapabilityProvider;
   // The canonical app id the SDK client acts as. Defaults to "brain".
   appId?: string;
-  // Kept so existing callers still typecheck. Brain does not call /api/version.
-  skipApiVersionGate?: boolean;
 }): NodeClient {
   const url = stripTrailingSlash(opts.baseUrl);
   const fieldProfiles: FieldAliasProfiles = {
@@ -649,14 +644,8 @@ export function newNodeClient(opts: {
   const userHash = opts.userHash;
   const appId = opts.appId ?? "brain";
   void opts.capability;
-  void opts.skipApiVersionGate;
 
-  const sdkTransport = fieldAliasTransport(sdkNodeTransport(
-    url,
-    { "X-LastDB-Client": "brain" },
-    verbose,
-  ), fieldProfiles);
-  const sdk = new LastDbClient(appId, sdkTransport);
+  const sdk = brainSdkClient(appId);
   const recordSchemas = new Map(ownedSchemas().flatMap(({ schema }) => [
     [schema.name, schema] as const,
     [`brain/${schema.name}`, schema] as const,
@@ -678,40 +667,49 @@ export function newNodeClient(opts: {
     return { wire: opened.wire, schema: opened.schema };
   };
 
+  // One generated `read`. The SDK splits a list over 64 reads, retries a retryable
+  // refusal of the whole request, and checks the reply against the contract.
   const sdkRead = async (reads: ReadItem[]): Promise<ReadResult[]> => {
     if (reads.length === 0) return [];
-    const out: ReadResult[] = [];
-    for (let start = 0; start < reads.length; start += APP_READ_BATCH) {
-      const chunk = reads.slice(start, start + APP_READ_BATCH);
-      let results: ReadResult[] = [];
-      // A read through a field whose key LastDB is still filling waits on the
-      // node, then is refused with a retryable answer. Send it again.
-      for (let attempt = 1; ; attempt += 1) {
-        try {
-          results = await sdk.read(chunk);
-        } catch (err) {
-          if (attempt < ALTERNATE_KEY_FILLING_ATTEMPTS && isKeyFilling(err)) continue;
-          throw mapSdkDataError(err, url, "POST", "/v1/read");
-        }
-        if (attempt < ALTERNATE_KEY_FILLING_ATTEMPTS && results.some((result) => isKeyFilling(result))) continue;
-        break;
+    let pending = reads.map((_, index) => index);
+    const out: ReadResult[] = new Array(reads.length);
+    // A read through a field whose key LastDB is still filling is refused on
+    // that item alone (code key_filling). Send those items again.
+    for (let attempt = 1; pending.length > 0; attempt += 1) {
+      const request: ReadRequest = encodeFieldRequest({ reads: pending.map((index) => reads[index]!) }, fieldProfiles);
+      let reply: ReadReply;
+      try {
+        reply = decodeFieldReply(
+          request,
+          await nodeCall("POST /v1/read", 0, verbose, (options) => sdk.read(request, options)),
+          fieldProfiles,
+        );
+      } catch (err) {
+        throw mapSdkDataError(err, url, "POST", "/v1/read");
       }
-      if (results.length !== chunk.length) {
+      if (reply.results.length !== pending.length) {
         throw new BrainError({
           code: "record_read_incomplete",
           message: "LastDB returned an incomplete read.",
         });
       }
-      out.push(...results);
+      const again: number[] = [];
+      reply.results.forEach((result, position) => {
+        const index = pending[position]!;
+        out[index] = result;
+        if (attempt < ALTERNATE_KEY_FILLING_ATTEMPTS && isKeyFilling(result)) again.push(index);
+      });
+      pending = again;
     }
     return out;
   };
 
-  const writeMutations = async (mutations: WriteItem[]) => {
+  const writeMutations = async (mutations: WriteItem[]): Promise<WriteResult | { written: 0; revisions: string[] }> => {
     if (mutations.length === 0) return { written: 0, revisions: [] as string[] };
+    const request: WriteRequest = encodeFieldRequest({ mutations }, fieldProfiles);
     try {
       verbose(`→ NODE POST /v1/write count=${mutations.length}`);
-      const written = await sdk.write(mutations);
+      const written = await nodeCall("POST /v1/write", jsonBytes(request), verbose, (options) => sdk.write(request, options));
       if (written.status !== "applied") {
         // A node whose key may only propose answers `pending`: no record has changed.
         throw new BrainError({
@@ -1077,21 +1075,44 @@ export function newNodeClient(opts: {
       await writeMutations(mutations);
     },
     async rawCall(method, path, body) {
-      const { res, readBody } = await callNodeRaw(
-        url, path, method, encodeFieldRequest(path, body, fieldProfiles), verbose,
-      );
-      const text = await readBody({ asText: true });
-      const original = parseJsonSafe(text);
-      const json = decodeFieldReply(path, body, original, fieldProfiles);
-      return { status: res.status, headers: res.headers, body: json === original ? text : JSON.stringify(json), json };
+      if (method !== "GET" && method !== "POST") {
+        throw new BrainError({
+          code: "invalid_raw_method",
+          message: `The LastDB contract has GET and POST routes only, not ${method}.`,
+        });
+      }
+      const text = body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
+      let sent = text;
+      let request: unknown = undefined;
+      if (text !== undefined && isFieldDataRoute(path)) {
+        request = parseJsonSafe(text);
+        if (request !== undefined && request !== null) sent = JSON.stringify(encodeFieldRequest(request, fieldProfiles));
+      }
+      let reply;
+      try {
+        reply = await rawNodeRequest(method, path, sent, verbose);
+      } catch (err) {
+        if (err instanceof NodeSocketMissingError) throw connectionError(url, err);
+        const timedOut = err instanceof Error ? SDK_TIMEOUT_RE.exec(err.message) : null;
+        if (timedOut) throw timeoutError(path, method, Number(timedOut[1]), err);
+        throw connectionError(url, err, { socketPath: resolveSocketPath(), socketCause: err, phase: "fetch" });
+      }
+      const original = reply.body.toString("utf8");
+      const parsed = parseJsonSafe(original);
+      const json = isFieldDataRoute(path) && request !== undefined ? decodeFieldReply(request, parsed, fieldProfiles) : parsed;
+      return {
+        status: reply.status,
+        headers: new Headers(reply.headers),
+        body: json === parsed ? original : JSON.stringify(json),
+        json,
+      };
     },
   };
 }
 
-const APP_READ_BATCH = 64;
 
 /**
- * Read every group's keys in one `/v1/read` list (successive chunks of 64).
+ * Read every group's keys in one `read` list (the SDK splits it at 64).
  * Each group's rows are the hits only, in key order, the same as `queryByKeys`.
  * An empty schema or an empty key list contributes no request. An item error
  * throws, matching a single `queryByKeys` call.
@@ -1217,6 +1238,10 @@ function recentRead(wire: string): ReadItem {
 // The node waits up to 10 seconds for a fill, so a few attempts cover a long one.
 const ALTERNATE_KEY_FILLING_ATTEMPTS = 12;
 
+function isKeyFilling(result: ReadResult): boolean {
+  return "error" in result && result.error.code === "key_filling";
+}
+
 function textCursor(value: string | null | undefined): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
@@ -1311,9 +1336,10 @@ function interpretBatchRead(result: ReadResult, item: BatchRead): BatchReadHit {
 }
 
 function pointRead(schema: string, hash: string, range: string | null, file = false): ReadItem {
+  const key: KeyInput = range === null ? { hash } : { hash, range };
   return {
     schema,
-    key: { hash, range },
+    key,
     limit: 2,
     ...(file ? { file: true } : {}),
   };
@@ -1468,30 +1494,6 @@ function recordDedupKey(row: QueryRow): string {
     return `__no_key__|${JSON.stringify(row.fields ?? null)}`;
   }
   return `h:${key.hash ?? ""}|r:${key.range ?? ""}`;
-}
-
-function bodyError(body: unknown): string | undefined {
-  if (body && typeof body === "object" && "error" in body) {
-    const e = (body as Record<string, unknown>).error;
-    if (typeof e === "string") return e;
-    if (e && typeof e === "object" && "code" in e) {
-      const code = (e as Record<string, unknown>).code;
-      if (typeof code === "string") return code;
-    }
-  }
-  return undefined;
-}
-
-function bodyMessage(body: unknown): string | undefined {
-  if (body && typeof body === "object") {
-    const record = body as Record<string, unknown>;
-    if (typeof record.message === "string") return record.message;
-    if (record.error && typeof record.error === "object") {
-      const message = (record.error as Record<string, unknown>).message;
-      if (typeof message === "string") return message;
-    }
-  }
-  return undefined;
 }
 
 function stripTrailingSlash(url: string): string {
@@ -1683,131 +1685,75 @@ export function connectionError(
 // @lastdb/app-sdk glue
 // ---------------------------------------------------------------------------
 
-/**
- * Translate an @lastdb/app-sdk typed error back into brain's BrainError
- * registry. The SDK discriminates exactly what `mapNodeError`'s dispatch
- * table reads off the raw response, so each arm reconstructs the body shape
- * the node sent and funnels through `mapNodeError` — keeping the registry the
- * single source of error wording:
- *
- * - `AppApiError` carries the app API status and `error.code`. A 409
- *   `conflict` becomes `cas_conflict`.
- * - `UnexpectedResponseError` carries the raw {status, body} — lossless.
- * - `RequestRejectedError` (400) carries the node's `kind` + `error` text.
- * - `PermissionDeniedError` (403 without a reason) carries the node's
- *   discriminated reason text.
- * - `TransportError` → brain's `service_unreachable` with the start-the-node
- *   hint.
- */
-// The SDK's request timeout message: `request to <target><path> timed out
-// after <N>ms` (lastdb_app_sdk `src/transport.ts`, `req.on("timeout")`,
-// DEFAULT_REQUEST_TIMEOUT_MS = 30_000). The node ACCEPTED the connection and
-// then did not answer in time.
+// The SDK's request timeout message (`transport.ts`): `<METHOD> <path> timed out
+// after <N> ms`. The node ACCEPTED the connection and then did not answer in time.
 const SDK_TIMEOUT_RE = /\btimed out after (\d+)\s*ms\b/;
 
-// The SDK's non-JSON-body message: `non-JSON response (<status>) from
-// <target><path>: <first 200 chars>`. The node answered with headers AND a
-// body — it is unambiguously up. Only the status is captured: the target
-// contains colons of its own and cannot be split out of the tail reliably.
-// The full SDK message is carried through as the detail instead.
-const SDK_NON_JSON_RE = /^non-JSON response \((\d+)\)/;
-
 /**
- * Reclassify a bare SDK `TransportError` that is NOT actually a reachability
- * failure, or return null to let the caller fall through to `connectionError`.
+ * Reclassify an SDK `TransportError` that is a timeout, or return null to let the
+ * caller fall through to `connectionError`.
  *
- * Only the connect-level errno case (`request to … failed: ECONNREFUSED` /
- * `ENOENT` / …) is genuinely "not reachable". A TIMEOUT and a NON-JSON RESPONSE
- * both prove the opposite — the socket accepted the connection, and in the
- * non-JSON case the node even sent a status line. Reporting either as
- * `service_unreachable` renders `socketUnreachableHint`, whose text ends
- * "if the node is wedged, stop it before starting it again" — advice that, on
- * a merely busy primary, is both wrong and destructive (the standing rule is
- * that `service_timeout` / "did not respond within 30000ms" mean BUSY, retry,
- * restart NOTHING). Measured on the primary 2026-07-28: an 18/18 burst failure
- * reported "socket not reachable" while the node's own log showed it serving
- * those exact queries and `/api/status` answered `ok:true` throughout.
- *
- * Both returned codes are non-`service_unreachable`, so
- * `isNodeReachableButErroring` already reports them as reachable and callers
- * drop the "start the node" remedy.
+ * A timeout proves the socket accepted the connection. Reporting it as
+ * `service_unreachable` would render `socketUnreachableHint`, whose text ends
+ * "if the node is wedged, stop it before starting it again" — advice that, on a
+ * merely busy primary, is wrong and destructive (the standing rule is that
+ * `service_timeout` means BUSY: retry, restart NOTHING). `service_timeout` is not
+ * `service_unreachable`, so `isNodeReachableButErroring` reports it as reachable.
  */
 export function sdkTransportReachableError(
   err: TransportError,
   method: string,
   path: string,
 ): BrainError | null {
-  const msg = typeof err.message === "string" ? err.message : "";
-
-  const timedOut = SDK_TIMEOUT_RE.exec(msg);
-  if (timedOut) {
-    // Reuse the canonical timeout error the hand-rolled bounded-fetch path
-    // already raises, so both transports render one `service_timeout` shape
-    // with the same load-aware, retry-oriented hint.
-    return timeoutError(path, method, Number(timedOut[1]), err);
-  }
-
-  const nonJson = SDK_NON_JSON_RE.exec(msg);
-  if (nonJson) {
-    const status = Number(nonJson[1]);
-    return new BrainError({
-      code: "node_non_json_response",
-      message:
-        `node answered ${method} ${path} with HTTP ${status} but a non-JSON body ` +
-        `${DOCTOR_TIP}. Transport detail: ${msg}`,
-      hint:
-        "The node is UP — it returned a status line and a body — so this is a protocol/response " +
-        "fault, not a connectivity one. Do NOT restart the node. Check the node log for what " +
-        "produced this response (a proxy, an error page, or a route that isn't the JSON API).",
-      cause: err,
-    });
-  }
-
-  return null;
+  const timedOut = SDK_TIMEOUT_RE.exec(err.message);
+  return timedOut ? timeoutError(path, method, Number(timedOut[1]), err) : null;
 }
 
+/**
+ * Translate an @lastdb/app-sdk error into brain's BrainError registry.
+ *
+ * - `AppApiError` carries the HTTP status and the contract `Error`
+ *   (`code`, `message`, `index`, `reason`, `detail`): `mapApiError`.
+ * - `ContractMismatchError`: a request or a reply outside the contract. The
+ *   node answered, so it is reachable; the two sides speak different contracts.
+ * - `SplitCallError`: one part of a list the SDK split failed; the parts before
+ *   it are committed.
+ * - `TransportError`: a timeout is `service_timeout`; anything else is
+ *   `service_unreachable` with the start-the-node hint.
+ */
 function mapSdkDataError(
   err: unknown,
   baseUrl: string,
   method: string,
   path: string,
 ): BrainError {
-  // NB: NodeTooOldError subclasses RequestRejectedError — order matters. Its
-  // message is already the one line an operator needs (who needs what, what
-  // the node reports, the brew command); wrapping it as "HTTP 400" would bury
-  // the fact that the NODE is the side that moved.
-  if (err instanceof AppApiError) {
-    return mapNodeError(err.status, { error: { code: err.code, message: err.message } }, path);
-  }
-  if (err instanceof NodeTooOldError) {
+  if (err instanceof SplitCallError) {
+    const inner = mapSdkDataError(err.cause, baseUrl, method, path);
+    if (err.completed === 0) return inner;
     return new BrainError({
-      code: "node_too_old",
-      message: err.message,
-      agentHint:
-        "The LastDB node is older than this brain. Ask the owner to upgrade LastDB; do not rewrite the request.",
+      code: inner.code,
+      message: `${inner.message} LastDB committed the first ${err.completed} items of the list before this failure.`,
+      ...(inner.hint !== undefined ? { hint: inner.hint } : {}),
+      ...(inner.agentHint !== undefined ? { agentHint: inner.agentHint } : {}),
       cause: err,
     });
   }
-  if (err instanceof PermissionDeniedError) {
-    return mapNodeError(403, { kind: "permission_denied", error: err.reason }, path);
+  if (err instanceof AppApiError) return mapApiError(err.status, err.error, path);
+  if (err instanceof ContractMismatchError) {
+    return new BrainError({
+      code: "contract_mismatch",
+      message: `LastDB ${method} ${path} is outside the LastDB API contract: ${err.message}.`,
+      hint:
+        "The node and brain speak different LastDB API contracts (brain uses app API version 2). " +
+        "Upgrade LastDB or brain so both match. The node is up; do not restart it.",
+      cause: err,
+    });
   }
-  if (err instanceof RequestRejectedError) {
-    return mapNodeError(400, err.body ?? { kind: err.kind, error: err.message }, path);
-  }
-  if (err instanceof UnexpectedResponseError) {
-    return mapNodeError(err.status, err.body, path);
-  }
+  if (err instanceof NodeSocketMissingError) return connectionError(baseUrl, err);
   if (err instanceof TransportError) {
-    // The SDK collapses three DIFFERENT situations into one bare
-    // `TransportError` (no discriminator field — see lastdb_app_sdk
-    // `src/errors.ts`), so the class alone cannot tell them apart. Two of the
-    // three are cases where the node demonstrably ANSWERED or accepted the
-    // connection; mapping those to `service_unreachable` would print the
-    // "stop it before starting it again" hint at a node that is merely busy.
-    // Classify on the message the SDK's transport actually emits.
     const reachable = sdkTransportReachableError(err, method, path);
     if (reachable) return reachable;
-    return connectionError(baseUrl, err, { socketCause: err });
+    return connectionError(baseUrl, err, { socketPath: resolveSocketPath(), socketCause: err, phase: "fetch" });
   }
   if (err instanceof BrainError) return err;
   return new BrainError({
@@ -1817,73 +1763,38 @@ function mapSdkDataError(
   });
 }
 
-// Context fields read by the node-error dispatch table. Built once per call so
-// each rule's `match` and `build` can stay declarative.
-type NodeErrorContext = {
-  status: number;
-  body: unknown;
-  path: string;
-  errCode: string | undefined;
-  msg: string | undefined;
-  // Discriminator field for several fold_db_node error responses (e.g.
-  // missing_user_context_response in fold_db_node/src/utils/http_errors.rs
-  // returns `{code:"MISSING_USER_CONTEXT", error:"<human sentence>", ...}`).
-  // `error` carries the human-readable message there, NOT the machine
-  // token — so the discriminator lives in `code` and must be checked
-  // separately from `bodyError`.
-  codeField: string | undefined;
-  reason: string | undefined;
-  // Concatenated msg+errCode — the node's free-form failure text. The homebrew
-  // daemon puts the failure text in `error`; future daemons may move it to
-  // `message` — we grep both so heuristics survive that move. Used by the
-  // embedding-model 400 regex and by the identity-failure 5xx heuristic.
-  messageBlob: string;
-};
-
 type BrainErrorInit = ConstructorParameters<typeof BrainError>[0];
 
 // The text of lastdb_model `RecordValueError::TooLarge` inside the 400 a
 // format 7 home returns for a record above its cap.
 const FORMAT7_RECORD_CAP_RE = /the record is (\d+) bytes; the cap is (\d+) bytes/;
 
-type NodeErrorRule = {
-  match: (ctx: NodeErrorContext) => boolean;
-  build: (ctx: NodeErrorContext) => BrainErrorInit;
+type ApiErrorRule = {
+  match: (status: number, error: ContractError) => boolean;
+  build: (status: number, error: ContractError, path: string) => BrainErrorInit;
 };
 
-// Ordered dispatch table for node HTTP errors. First match wins; some arms are
-// intentionally more specific than later ones, so order is load-bearing. A
-// tuple that matches nothing falls through to the generic `node_http_${status}`
-// mapping in `mapNodeError`.
-const NODE_ERROR_RULES: NodeErrorRule[] = [
-  // A field value over the node's hard size limit (fold#870). The node answers
-  // `413 {"error":"field_value_too_large","size":N,"limit":M,...}` and stores
-  // nothing. Without this rule that lands as a generic `node_http_413` whose
-  // text names neither the record nor the remedy, so an automated caller that grows one
-  // record by `brain append` on every fire keeps retrying the same write until
-  // someone reads the node log (Sentry 7644788289: 214 rejections on the
-  // brain's Reference schema, 2026-07-31 → 2026-09-06, every one the same
-  // record crossing the raised 512 KiB ceiling by a few hundred bytes). The
-  // record is full; the fix is a successor record, never a bigger limit.
+// Ordered dispatch table for contract refusals. First match wins. A refusal
+// that matches nothing falls through to the generic `node_http_${status}`
+// mapping in `mapApiError`.
+const API_ERROR_RULES: ApiErrorRule[] = [
+  // A field value over the node's hard size limit. The node stores nothing.
+  // The record is full; the fix is a successor record, never a bigger limit.
   {
-    match: (ctx) => ctx.status === 413 && ctx.errCode === "field_value_too_large",
-    build: (ctx) => {
-      const size = bodyNumberField(ctx.body, "size");
-      const limit = bodyNumberField(ctx.body, "limit");
-      const sizes =
-        size !== undefined && limit !== undefined
-          ? ` (${size} bytes; the node's limit is ${limit} bytes)`
-          : "";
+    match: (_status, error) => error.code === "field_value_too_large",
+    build: (_status, error, path) => {
+      const detail = error.detail !== undefined && error.detail.error === "field_value_too_large" ? error.detail : undefined;
+      const sizes = detail ? ` (${detail.size} bytes; the node's limit is ${detail.limit} bytes)` : "";
       return {
         code: "record_too_large",
         message:
-          `Node rejected ${ctx.path}: the record body is over the field value limit${sizes}. ` +
+          `Node rejected ${path}: the record body is over the field value limit${sizes}. ` +
           "Nothing was stored; the record is unchanged.",
         hint:
           "This record is full. Do not raise LASTDB_MAX_FIELD_VALUE_BYTES for it — field values " +
           "are structured values, not a log. Start a successor record (same type, slug " +
           "suffixed with a date such as `<slug>-20260914`), link the two from each other, and " +
-          "append new material to the successor. For a large opaque payload use file-blob/CAS " +
+          "append new material to the successor. For a large opaque payload use a file blob " +
           "and keep only the pointer in the record.",
         agentHint:
           "record_too_large: the body exceeds the node's field value limit and the write was " +
@@ -1894,22 +1805,20 @@ const NODE_ERROR_RULES: NodeErrorRule[] = [
     },
   },
   // A format 7 home (one stored value per record key) refuses a record whose
-  // encoded value is above 64 KiB. The node answers 400 with the text of
-  // `RecordValueError::TooLarge` (lastdb_model record_value.rs): "the record
-  // write is refused: the record is N bytes; the cap is 65536 bytes". Brain's
-  // own budget (assertWriteFitsRecordBudget) refuses first in normal use. This
-  // arm names the remedy when a write that sends some fields lands on a stored
-  // record that is already large, which the client cannot see.
+  // encoded value is above 64 KiB, with the text of `RecordValueError::TooLarge`.
+  // Brain's own budget (assertWriteFitsRecordBudget) refuses first in normal use.
+  // This arm names the remedy when a write lands on a stored record that is
+  // already large, which the client cannot see.
   {
-    match: (ctx) => ctx.status === 400 && FORMAT7_RECORD_CAP_RE.test(ctx.messageBlob),
-    build: (ctx) => {
-      const m = FORMAT7_RECORD_CAP_RE.exec(ctx.messageBlob);
+    match: (_status, error) => FORMAT7_RECORD_CAP_RE.test(error.message),
+    build: (_status, error, path) => {
+      const m = FORMAT7_RECORD_CAP_RE.exec(error.message);
       const size = m?.[1] ?? "?";
       const cap = m?.[2] ?? String(RECORD_CAP_BYTES);
       return {
         code: "record_too_large",
         message:
-          `Node rejected ${ctx.path}: the record is ${size} bytes as one stored value; ` +
+          `Node rejected ${path}: the record is ${size} bytes as one stored value; ` +
           `this LastDB home caps a record at ${cap} bytes. The node refused the write.`,
         hint:
           "This record is full. Shorten its fields, or start a successor record (same type, " +
@@ -1922,165 +1831,54 @@ const NODE_ERROR_RULES: NodeErrorRule[] = [
       };
     },
   },
-  // Discriminated capability 403 (app_identity v3.1). Body is verbatim
-  // `{"status":403,"reason":"<reason>", ...}`. Carry the reason + any detail
-  // on the BrainError so the capability layer can apply the contract behavior
-  // (discard / re-acquire / retry-once / surface). A 403 without a recognised
-  // `reason` falls through to the generic mapping below.
   {
-    match: (ctx) => ctx.status === 403 && ctx.reason !== undefined,
-    build: (ctx) => {
-      const reason = ctx.reason as string;
-      const detail: Capability403Detail = {};
-      const schema = bodyStringField(ctx.body, "schema");
-      if (schema !== undefined) detail.schema = schema;
-      const capabilityId = bodyStringField(ctx.body, "capability_id");
-      if (capabilityId !== undefined) detail.capabilityId = capabilityId;
-      const skew = bodyNumberField(ctx.body, "timestamp_skew_secs");
-      if (skew !== undefined) detail.timestampSkewSecs = skew;
-      return {
-        code: `capability_403_${reason}`,
-        message: `Node rejected ${ctx.path}: capability denied (${reason}).`,
-        capabilityReason: reason,
-        capabilityDetail: detail,
-      };
-    },
-  },
-  {
-    match: (ctx) =>
-      ctx.status === 401 &&
-      (ctx.codeField === "MISSING_USER_CONTEXT" ||
-        ctx.errCode === "MISSING_USER_CONTEXT" ||
-        ctx.msg?.includes("Authentication") === true),
-    build: (ctx) => ({
-      code: "missing_user_context",
-      message: `Node rejected ${ctx.path}: missing user context ${DOCTOR_TIP}.`,
-      hint: "Re-run `brain init` so the config's userHash is regenerated.",
-    }),
-  },
-  {
-    match: (ctx) => ctx.status === 503 && ctx.errCode === "node_not_provisioned",
-    build: () => ({
-      code: "node_not_provisioned",
-      message: `Node not set up ${DOCTOR_TIP}.`,
-      hint: "Run `brain init` to bootstrap the node.",
-    }),
-  },
-  {
-    match: (ctx) => ctx.status === 409 && ctx.errCode === "ambiguous_schema_name",
-    build: (ctx) => {
-      const candidates = bodyAmbiguous(ctx.body);
-      return {
-        code: "ambiguous_schema_name",
-        message:
-          `Node rejected ${ctx.path}: schema collision (canonical hashes ${candidates.join(", ")}); ` +
-          `brain config out of date — run \`brain init\` ${DOCTOR_TIP}.`,
-        hint: "Re-run `brain init` — config will pick up the current canonical hash.",
-      };
-    },
-  },
-  {
-    match: (ctx) =>
-      ctx.status === 400 && (ctx.errCode === "unknown_fields" || ctx.msg?.includes("unknown") === true),
-    build: (ctx) => ({
+    match: (_status, error) => error.code === "unknown_fields",
+    build: (_status, error, path) => ({
       code: "unknown_fields",
-      message: `Node rejected ${ctx.path}: ${ctx.msg ?? "unknown field name"} ${DOCTOR_TIP}.`,
-      hint: "Compare brain's schemas.ts against the registered schema; re-run `brain init` after editing.",
+      message: `Node rejected ${path}: ${error.message} ${DOCTOR_TIP}.`,
+      hint: "Compare brain's lastdb-app.json against the installed schema; reinstall the app after editing it.",
     }),
   },
-  // The fold_db_node's embedding subsystem lazily loads `model.onnx` from a
-  // local cache on the first semantic-search call. After certain restarts
-  // (notably `brew upgrade folddb`) the cache can be partially populated, and
-  // the node returns a 400 whose body carries
-  // "...Failed to init embedding model: Failed to retrieve model.onnx" —
-  // sometimes under `message`, sometimes under `error`. Without translation
-  // the user sees an opaque error on `brain search` / `brain ask`; with
-  // translation they get a single, actionable recovery command.
   {
-    match: (ctx) =>
-      ctx.status === 400 &&
-      /Failed to (init embedding model|retrieve model\.onnx)/i.test(ctx.messageBlob),
-    build: (ctx) => ({
-      code: "embedding_model_unavailable",
-      message:
-        `Semantic search is unavailable — the fold_db node failed to load its embedding model ` +
-        `(${ctx.messageBlob.trim()}) ${DOCTOR_TIP}.`,
-      hint:
-        "Run `lastseek status --app brain` to inspect the semantic index.",
-      agentHint:
-        "Ask the operator to inspect LastSeek with `lastseek status --app brain`.",
+    match: (_status, error) => error.code === "version_mismatch",
+    build: (_status, error, path) => ({
+      code: "version_mismatch",
+      message: `Node rejected ${path}: ${error.message}.`,
+      hint: "Brain speaks LastDB app API version 2. Upgrade LastDB or brain so both speak the same version.",
+      agentHint: "The LastDB node and brain speak different app API versions. Ask the owner to upgrade; do not rewrite the request.",
     }),
   },
 ];
 
-export function mapNodeError(status: number, body: unknown, path: string): BrainError {
-  const errCode = bodyError(body);
-  if (status === 409 && (errCode === "cas_conflict" || errCode === "conflict")) {
-    // The node names the record that changed. Keep that text in the message.
-    const schema = bodyStringField(body, "schema");
-    const key = bodyStringField(body, "key");
-    const where = schema && key ? ` (${schema} ${key})` : "";
-    const detail = bodyMessage(body);
-    const extra = detail && !where ? `: ${detail}` : "";
+/** One contract refusal (`AppApiError`) as a BrainError. */
+export function mapApiError(status: number, error: ContractError, path: string): BrainError {
+  if (error.code === "conflict" || error.code === "cas_conflict") {
     return new BrainError({
       code: "cas_conflict",
-      message: `The record revision changed before the write${where}${extra}.`,
+      message: `The record revision changed before the write: ${error.message}.`,
     });
   }
-  const msg = bodyMessage(body);
-  const ctx: NodeErrorContext = {
-    status,
-    body,
-    path,
-    errCode,
-    msg,
-    codeField: bodyStringField(body, "code"),
-    reason: bodyStringField(body, "reason"),
-    messageBlob: [msg, errCode].filter((s): s is string => typeof s === "string").join(" "),
-  };
-  for (const rule of NODE_ERROR_RULES) {
-    if (rule.match(ctx)) return new BrainError(rule.build(ctx));
+  for (const rule of API_ERROR_RULES) {
+    if (rule.match(status, error)) return new BrainError(rule.build(status, error, path));
   }
-  // Build a 5xx hint that names the real cause when the body text points at
-  // the node-identity / master-key / keychain decrypt path (the homebrew
-  // daemon's most common "up but 500" failure — PR #227 fixed this for
-  // `brain doctor`, but runtime commands like search/list/put/get all
-  // funnel through this generic mapping and need the same actionable fix).
-  // Non-identity 5xx points the user at `brain doctor` since they probably
-  // ran search/list/get and have no other diagnostic surface to fall back on.
+  // A 5xx whose text names the node-identity / master-key path gets that remedy.
+  // Any other 5xx points the user at `brain doctor`.
   let hint: string | undefined;
   if (status >= 500) {
-    const identityRemedy = identityFailureRemedy(ctx.messageBlob);
-    hint = identityRemedy
+    hint = identityFailureRemedy(error.message)
       ?? "Check the node log; this looks like a node-side bug. Run `brain doctor` for a full diagnosis.";
   }
   return new BrainError({
     code: `node_http_${status}`,
-    message: `Node ${path} returned HTTP ${status}${msg ? `: ${msg}` : ""}${errCode ? ` [${errCode}]` : ""}.`,
+    message: `Node ${path} returned HTTP ${status}: ${error.message} [${error.code}].`,
     hint,
   });
-}
-
-function bodyAmbiguous(body: unknown): string[] {
-  if (body && typeof body === "object" && "ambiguous_schemas" in body) {
-    const a = (body as Record<string, unknown>).ambiguous_schemas;
-    if (Array.isArray(a)) return a.filter((v): v is string => typeof v === "string");
-  }
-  return [];
 }
 
 export function bodyStringField(body: unknown, key: string): string | undefined {
   if (body && typeof body === "object" && key in body) {
     const v = (body as Record<string, unknown>)[key];
     if (typeof v === "string" && v.length > 0) return v;
-  }
-  return undefined;
-}
-
-function bodyNumberField(body: unknown, key: string): number | undefined {
-  if (body && typeof body === "object" && key in body) {
-    const v = (body as Record<string, unknown>)[key];
-    if (typeof v === "number" && Number.isFinite(v)) return v;
   }
   return undefined;
 }

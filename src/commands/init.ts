@@ -104,7 +104,7 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
     nodeUrlSource = "default";
   }
   // The socket the SDK finds, for the lines that name the node.
-  const socketPath = await discoveredSocketPathOrUndefined();
+  const socketPath = discoveredSocketPathOrUndefined();
   print(`[1/${STEPS}] targeting node at ${formatNodeTarget(nodeUrl, socketPath)} (${nodeUrlSource})`);
 
   const userHash = existing?.userHash && existing.userHash.length > 0 ? existing.userHash : "local";

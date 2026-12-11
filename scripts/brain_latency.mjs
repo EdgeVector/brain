@@ -226,29 +226,22 @@ function checkRecords(items, expected, selectedFields, allowed) {
 
 async function primaryRows(node, cfg, numbers) {
   const rows = new Map();
-  const reads = numbers.map((number) => {
+  // One generated `read` list through the app's own batch read (the SDK splits it at 64).
+  // A missing key is an empty page. The stored record is compared under `fields`.
+  const items = numbers.map((number) => {
     const item = input(number);
-    return { schema: cfg.schemaHashes[item.type], key: { hash: item.record.slug, range: null } };
+    return { kind: "point", schemaHash: cfg.schemaHashes[item.type], fields: [], hash: item.record.slug, range: null };
   });
-  // One /v1/read list, at most 64 keys. A missing key is an empty page.
-  // The stored record is compared under `fields`, the same names as before.
-  for (let offset = 0; offset < reads.length; offset += 64) {
-    const chunk = reads.slice(offset, offset + 64);
-    const response = await node.rawCall("POST", "/v1/read", { reads: chunk });
-    const result = response.json;
-    require(response.status === 200 && Array.isArray(result?.results) && result.results.length === chunk.length,
-      "The primary batch reply is incomplete");
-    for (const page of result.results) {
-      require(page && page.error == null && page.next_cursor == null
-        && Array.isArray(page.records) && page.records.length <= 1,
-        "The primary batch contains an incomplete page");
-      const stored = page.records[0];
-      if (!stored) continue;
-      const slug = stored.record?.slug;
-      require(typeof slug === "string" && !rows.has(slug) && stored.key?.hash === slug,
-        "The primary read repeats or changes an identity");
-      rows.set(slug, { fields: stored.record, key: stored.key });
-    }
+  const hits = await node.readBatch(items);
+  require(Array.isArray(hits) && hits.length === items.length, "The primary batch reply is incomplete");
+  for (const hit of hits) {
+    require(hit && hit.kind === "point" && hit.error === null, "The primary batch contains an incomplete page");
+    const stored = hit.row;
+    if (!stored) continue;
+    const slug = stored.fields?.slug;
+    require(typeof slug === "string" && !rows.has(slug) && stored.key?.hash === slug,
+      "The primary read repeats or changes an identity");
+    rows.set(slug, { fields: stored.fields, key: stored.key });
   }
   return rows;
 }

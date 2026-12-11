@@ -1,7 +1,7 @@
 # Brain multi-key schemas
 
 Each Brain schema owns its record values. Canonical fields still reuse their definitions.
-`brain init` requires LastDB API 29 or later (`package.json` `lastdb.minApiVersion`). That node owns the values of every schema that an app declares.
+Brain speaks the strict LastDB API contract, app API version 2, through `@lastdb/app-sdk` 1.0.0; the generated client checks every request and reply. That node owns the values of every schema that an app declares.
 Fields marked as alternate keys belong to the source record schema. LastDB computes their entries from the record in the transaction of a mutation.
 
 The compact list locator keeps its external digest key and sole page field. Its schema key stays empty and it has no alternate keys.
