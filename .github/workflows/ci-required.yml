@@ -90,16 +90,19 @@ jobs:
           LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
         run: |
           set -euo pipefail
+          # Previous source is the strict manifest. The pre-strict baseline f2da073
+          # does not parse on app API 2 (unknown field field_data_classifications).
+          previous=cff82113e684f742a4410ed841f43140d668b56a
           git init --quiet "$BRAIN_OPERATION_ROOT/previous-source"
           git -C "$BRAIN_OPERATION_ROOT/previous-source" remote add origin https://github.com/EdgeVector/brain.git
-          git -C "$BRAIN_OPERATION_ROOT/previous-source" fetch --quiet --depth 1 origin f2da07347ac4ef57bd23fc26ee10fa8363dc0c7c
+          git -C "$BRAIN_OPERATION_ROOT/previous-source" fetch --quiet --depth 1 origin "$previous"
           git -C "$BRAIN_OPERATION_ROOT/previous-source" checkout --quiet --detach FETCH_HEAD
           git clone --quiet --no-hardlinks "$PWD" "$BRAIN_OPERATION_ROOT/registry-source"
-          test "$(git -C "$BRAIN_OPERATION_ROOT/previous-source" rev-parse HEAD)" = f2da07347ac4ef57bd23fc26ee10fa8363dc0c7c
+          test "$(git -C "$BRAIN_OPERATION_ROOT/previous-source" rev-parse HEAD)" = "$previous"
           test "$(git -C "$BRAIN_OPERATION_ROOT/registry-source" rev-parse HEAD)" = "$(git rev-parse HEAD)"
           printf 'Brain node-proof on LastDB %s `%s` (`%s`).\nPrevious source: %s\nCandidate source: %s\n' \
             "$LASTDB_CHANNEL" "$LASTDB_VERSION" "$LASTDB_REVISION" \
-            f2da07347ac4ef57bd23fc26ee10fa8363dc0c7c "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+            "$previous" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
       - name: Install the previous app on the generated node
         run: lastdb dev install owner "$BRAIN_OPERATION_ROOT/previous-source"
       - name: Registry install steps in a clean checkout (prepare, then probe)
@@ -110,7 +113,7 @@ jobs:
           lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh prepare "$BRAIN_OPERATION_ROOT/registry-source"
           lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh prepare "$BRAIN_OPERATION_ROOT/previous-source"
           lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh probe "$BRAIN_OPERATION_ROOT/previous-source"
-      - name: Write records and capture CLI and MCP with Brain 0.13.1
+      - name: Write records and capture CLI and MCP with the previous source
         run: |
           lastdb dev exec --as-app brain owner -- env LASTSEEK_BIN="$LASTSEEK_BIN" \
             bun "$BRAIN_OPERATION_ROOT/registry-source/scripts/capture-on-node.mjs" previous "$BRAIN_OPERATION_ROOT/previous-source"
