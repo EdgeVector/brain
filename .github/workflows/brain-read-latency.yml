@@ -70,10 +70,11 @@ jobs:
           mkdir "$RUNNER_TEMP/brain-binaries"
           cp "$LASTDBD" "$RUNNER_TEMP/brain-binaries/before"
           cp "$LASTDBD" "$RUNNER_TEMP/brain-binaries/after"
+          cp "$LASTDB" "$RUNNER_TEMP/brain-binaries/lastdb"
           printf 'tag=%s\noid=%s\nversion=%s\nbefore_tag=%s\nbefore_oid=%s\nbefore_version=%s\n' \
             "$TAG" "$OID" "$VERSION" "$TAG" "$OID" "$VERSION" >> "$GITHUB_OUTPUT"
           cd "$RUNNER_TEMP/brain-binaries"
-          shasum -a 256 before after > SHA256SUMS
+          shasum -a 256 before after lastdb > SHA256SUMS
       - name: Retain the lastdb support code of the release's source
         env:
           LASTDB_REVISION: ${{ steps.daemon.outputs.oid }}
@@ -152,7 +153,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/brain-binaries"
           shasum -a 256 --check SHA256SUMS
-          chmod +x before after
+          chmod +x before after lastdb
       - name: Measure the actual app operations before and after
         env:
           MATRIX_MODE: ${{ matrix.mode }}
@@ -170,7 +171,7 @@ jobs:
             --baseline "$RUNNER_TEMP/brain-before" --candidate "$GITHUB_WORKSPACE" \
             --app-baseline-revision "$APP_BEFORE" --app-revision "$APP_AFTER" \
             --lastdb-source "$RUNNER_TEMP/lastdb-source" --binary "$RUNNER_TEMP/brain-binaries/after" \
-            --before-binary "$RUNNER_TEMP/brain-binaries/before" --before-revision "$BEFORE_LASTDB_REVISION" --before-tag "$BEFORE_LASTDB_TAG" \
+            --before-binary "$RUNNER_TEMP/brain-binaries/before" --cli "$RUNNER_TEMP/brain-binaries/lastdb" --before-revision "$BEFORE_LASTDB_REVISION" --before-tag "$BEFORE_LASTDB_TAG" \
             --before-version "$BEFORE_LASTDB_VERSION" \
             --revision "$LASTDB_REVISION" --lastdb-tag "$LASTDB_TAG" --lastdb-version "$LASTDB_VERSION" \
             --records "$MATRIX_RECORDS" --repeats "$MATRIX_REPEATS" --samples 5 \
