@@ -91,9 +91,9 @@ jobs:
           LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
         run: |
           set -euo pipefail
-          # Previous source is the strict manifest. The pre-strict baseline f2da073
-          # does not parse on app API 2 (unknown field field_data_classifications).
-          previous=cff82113e684f742a4410ed841f43140d668b56a
+          # Previous source must parse on app API 2. f2da073 fails with unknown field
+          # field_data_classifications. cff82113 fails with unknown field alternates.
+          previous=2ea9430d18c16b9c56009a10e9bb46bdfc1d2397
           git init --quiet "$BRAIN_OPERATION_ROOT/previous-source"
           git -C "$BRAIN_OPERATION_ROOT/previous-source" remote add origin https://github.com/EdgeVector/brain.git
           git -C "$BRAIN_OPERATION_ROOT/previous-source" fetch --quiet --depth 1 origin "$previous"
