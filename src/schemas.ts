@@ -73,7 +73,6 @@ export type SchemaDefinition = {
   key: { hash_field?: string; range_field?: string };
   record_keys?: {
     primary: { kind: "hash" } | { kind: "hash_range"; range_type: FieldType };
-    alternates: Record<string, never>;
   };
   file_required?: boolean;
   // Fields marked as alternate keys. LastDB computes each record's entries

@@ -23,7 +23,6 @@ export function ownedSchemas() {
       primary: schema.schema_type === "HashRange"
         ? { kind: "hash_range", range_type: (rangeField && schema.field_types[rangeField]) || "String" }
         : { kind: "hash" },
-      alternates: {},
     };
     return { keys: schemaConfigKeys(entry), schema };
   });
