@@ -83,8 +83,8 @@ def app(args, node, destination, label, phase, samples=0, tag=None):
 
 def finish_setup(node, output):
     """Reclaim setup garbage once, outside the measured requests."""
-    # POST /api/db/flush takes no body (contract: DbFlushReply).
-    flushed, _, _ = node.call("/api/db/flush", method="POST")
+    # The benchmark helper posts when a body is present. It has no method argument.
+    flushed, _, _ = node.call("/api/db/flush", {})
     if flushed["durable"] is not True:
         raise RuntimeError("The app setup lacks a durable flush")
     save(output / "setup-cleanup.json", cleanup.request_and_wait(node))
@@ -196,7 +196,7 @@ def run_case(args, Node, label, repeat):
         else:
             for phase in ("create", "update", "delete", "verify", "partial", "reopen_partial"):
                 if phase in ("verify", "reopen_partial"):
-                    if node.call("/api/db/flush", method="POST")[0]["durable"] is not True:
+                    if node.call("/api/db/flush", {})[0]["durable"] is not True:
                         raise RuntimeError("The operational checkpoint lacks a durable flush")
                     node.stop()
                     node.start()
