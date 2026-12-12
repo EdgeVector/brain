@@ -81,25 +81,35 @@ def app(args, node, destination, label, phase, samples=0, tag=None):
     return result
 
 
-def finish_setup(node, output):
+def lastdb(args, node, *arguments):
+    """Run the release's `lastdb` program against this arm's owned node and return its JSON."""
+    environment = {key: os.environ[key] for key in ("PATH", "HOME", "LANG") if key in os.environ}
+    environment.update(LASTDB_HOME=str(node.home), LASTDB_SOCKET_PATH=str(node.socket))
+    result = subprocess.run([str(args.cli), *arguments], env=environment, stdin=subprocess.DEVNULL,
+                            capture_output=True, text=True, timeout=600)
+    if result.returncode:
+        raise RuntimeError(f"lastdb {' '.join(arguments[:3])} failed ({result.returncode}): {result.stderr[-600:]}")
+    return json.loads(result.stdout)
+
+
+def finish_setup(args, node, output):
     """Reclaim setup garbage once, outside the measured requests."""
-    # The benchmark helper posts when a body is present. It has no method argument.
+    # No `lastdb` command or SDK call flushes; the benchmark helper posts when a body is present.
     flushed, _, _ = node.call("/api/db/flush", {})
     if flushed["durable"] is not True:
         raise RuntimeError("The app setup lacks a durable flush")
-    save(output / "setup-cleanup.json", cleanup.request_and_wait(node))
+    save(output / "setup-cleanup.json", cleanup.request_and_wait(lambda *arguments: lastdb(args, node, *arguments)))
 
 
 def place_app_schemas(node, source):
     """Place lastdb-app.json on the owner socket the way the installer does.
 
-    The lastdb CLI has no command that only places schemas from a source folder.
-    `lastdb app install` installs a signed catalog release. The installer posts
-    each manifest entry once, and does not read the node first, with the contract
-    request `AppDeclareSchemaRequest`:
-
-        POST /api/apps/declare-schema
-        {"app_id": <app id>, "schema": <entry with retention removed>}
+    Outside `lastdb dev`, the lastdb CLI has no command that only places schemas
+    from a source folder (`lastdb app dev-install` needs a `lastdb dev` session,
+    and `lastdb app install` installs a signed catalog release). The installer
+    sends each manifest entry once, and does not read the node first, as the
+    contract request `AppDeclareSchemaRequest`:
+    {"app_id": <app id>, "schema": <entry with retention removed>}
 
     Retention, when the entry has it, is a sibling of schema. The node names
     the schema `<app id>/<name>`. The same definition already in place succeeds.
@@ -126,13 +136,12 @@ def place_app_schemas(node, source):
             raise RuntimeError(f"schema '{name}' was refused: {error}") from error
 
 
-def cloud_off(node, destination, phase):
+def cloud_off(args, node, destination, phase):
     """The generated node keeps cloud sync off and has no saved connection.
 
-    The daemon no longer serves `/api/sync/byte-backup-v2`. The same fact is
-    `cloud_sync` on `GET /api/status`: disconnected, accepting no captures, and idle.
+    `cloud_sync` of `lastdb status --json`: disconnected, accepting no captures, and idle.
     """
-    status = node.call("/api/status")[0]["status"]["cloud_sync"]
+    status = lastdb(args, node, "status", "--json")["cloud_sync"]
     if (status["connected"] is not False or status["captures_accepted"] is not False
             or status["payment_hold"] is not False or status["last_error"] is not None
             or status["databases"] != {}):
@@ -168,7 +177,7 @@ def run_case(args, Node, label, repeat):
     result = {"label": label, "repeat": repeat, "results": []}
     try:
         node.start()
-        cloud_off(node, destination, "start")
+        cloud_off(args, node, destination, "start")
         # The installer places schemas before the app starts. Init no longer does.
         place_app_schemas(node, args.baseline if label == "before" else args.candidate)
         app(args, node, destination, label, "setup")
@@ -176,11 +185,11 @@ def run_case(args, Node, label, repeat):
         if args.mode == "read":
             seeded = app(args, node, destination, label, "seed")
             result.update(input_sha256=seeded["input_sha256"], body_bytes=seeded["body_bytes"])
-        cloud_off(node, destination, "setup")
-        finish_setup(node, destination)
+        cloud_off(args, node, destination, "setup")
+        finish_setup(args, node, destination)
         node.stop()
         node.start()
-        cloud_off(node, destination, "reopen")
+        cloud_off(args, node, destination, "reopen")
         if args.mode == "read":
             for operation in OPERATIONS:
                 node.stop()
@@ -196,8 +205,7 @@ def run_case(args, Node, label, repeat):
         else:
             for phase in ("create", "update", "delete", "verify", "partial", "reopen_partial"):
                 if phase in ("verify", "reopen_partial"):
-                    if node.call("/api/db/flush", {})[0]["durable"] is not True:
-                        raise RuntimeError("The operational checkpoint lacks a durable flush")
+                    # The stop requires the daemon's own shutdown receipt of a successful flush.
                     node.stop()
                     node.start()
                 measured = app(args, node, destination, label, phase)
@@ -206,7 +214,7 @@ def run_case(args, Node, label, repeat):
                 result["results"].append({"operation": phase, "state": "operations", **measured})
                 result.update(input_sha256=measured["input_sha256"], body_bytes=measured["body_bytes"])
                 print(f"{destination.name}: {phase} complete", flush=True)
-        cloud_off(node, destination, "final")
+        cloud_off(args, node, destination, "final")
         result["cloud_sync_off"] = True
         result["disk"] = node.disk_breakdown()
         save(destination / "metrics.json", result)
@@ -301,7 +309,7 @@ def summarize(args, runs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("read", "operations"), required=True)
-    for name in ("binary", "before-binary", "lastdb-source", "baseline", "candidate", "output"):
+    for name in ("binary", "before-binary", "cli", "lastdb-source", "baseline", "candidate", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("revision", "lastdb-tag", "lastdb-version", "before-revision", "before-tag", "before-version",
                  "app-revision", "app-baseline-revision"):

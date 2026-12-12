@@ -1,11 +1,8 @@
-"""Explicit cleanup through the real owner socket in the existing CI operation.
+"""Explicit cleanup through the release's `lastdb admin storage cleanup` in the existing CI operation.
 
 Previously imported from lastdb scripts/disk_v2/cleanup.py, removed in 9ae222b76.
-The node still answers GET and POST /api/db/cleanup with the same cleanup receipt.
+`lastdb admin storage cleanup --wait --json` starts one cleanup request and prints its receipt.
 """
-
-import time
-import uuid
 
 
 def validate(receipt):
@@ -27,22 +24,11 @@ def validate(receipt):
         raise RuntimeError("cleanup lacks a durable request identity or completion time")
 
 
-def request_and_wait(node):
-    request_id = str(uuid.uuid4())
-    first, _, _ = node.call("/api/db/cleanup", {"request_id": request_id})
-    target = first["cleanup"]["target"]
-    until = time.monotonic() + 300
-    while True:
-        value, _, _ = node.call("/api/db/cleanup")
-        receipt = value["cleanup"]
-        if receipt["request_id"] != request_id or receipt["target"] != target:
-            raise RuntimeError("cleanup request identity or target changed")
-        if receipt["complete"]:
-            validate(receipt)
-            repeated, _, _ = node.call("/api/db/cleanup", {"request_id": request_id})
-            if repeated["cleanup"] != receipt:
-                raise RuntimeError("same-id cleanup repeat changed its completed receipt")
-            return receipt
-        if receipt["phase"] in ("retrying", "recovery_required") or time.monotonic() >= until:
-            raise RuntimeError(f"cleanup did not complete: {receipt}")
-        time.sleep(0.25)
+def request_and_wait(lastdb):
+    """`lastdb` runs one `lastdb` command on the owned node and returns its JSON output."""
+    receipt = lastdb("admin", "storage", "cleanup", "--wait", "--timeout", "300", "--json")
+    validate(receipt)
+    repeated = lastdb("admin", "storage", "cleanup", "--status", "--json")
+    if repeated != receipt:
+        raise RuntimeError("the completed cleanup receipt changed when read again")
+    return receipt
