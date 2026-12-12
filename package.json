@@ -43,7 +43,7 @@
     "typescript": "^5.6.0"
   },
   "dependencies": {
-    "@lastdb/app-sdk": "1.0.0",
+    "@lastdb/app-sdk": "2.0.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@sentry/node": "^10.65.0",
     "zod": "^4.4.3"

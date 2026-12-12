@@ -109,9 +109,9 @@ dependency. Brain's own access narrows; records, schemas, keys, configuration,
 dependencies and CLI/MCP shapes are unchanged.
 
 Brain 3.0.0 moves to the strict LastDB API contract (2026-12-11): app API
-version 2 and `@lastdb/app-sdk` 1.0.0, whose client is generated from the
-contract. It needs a LastDB node that serves that contract and does not run on
-an older node. Every node call is a generated client method; the SDK checks each
+version 2 and `@lastdb/app-sdk` 2.0.0, whose client is generated from the
+contract and speaks node API 62. It needs a LastDB node that serves that
+contract and does not run on an older node. Every node call is a generated client method; the SDK checks each
 request and reply, retries retryable refusals and splits long lists, so Brain's
 own version gate, retry and batch splitting are gone. Errors map from the
 contract `Error` (`code`, `message`, `detail`). The manifest declares
