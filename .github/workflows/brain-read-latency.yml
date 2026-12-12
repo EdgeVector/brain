@@ -52,7 +52,7 @@ jobs:
       - run: node --check scripts/brain_latency.mjs
       - name: Fetch and verify the newest stable LastDB
         id: lastdb
-        uses: EdgeVector/.github/lastdb-node@4f077922ba4692c03e53a440dffd2ed294f39bf8
+        uses: EdgeVector/.github/lastdb-node@a8f003dbf8c78e56dfa5801ea0435be74965c5dc
         with:
           start: "false"
       - name: Name the one daemon for both arms
