@@ -675,7 +675,12 @@ export function newNodeClient(opts: {
     const out: ReadResult[] = new Array(reads.length);
     // A read through a field whose key LastDB is still filling is refused on
     // that item alone (code key_filling). Send those items again.
-    for (let attempt = 1; pending.length > 0; attempt += 1) {
+    // A transport deadline is the same kind of miss: the read is unchanged,
+    // and the timeout error says to retry. One extra attempt, after a short
+    // pause so the stalled socket can close. That budget is separate from key
+    // filling, so a fill retry does not use up the timeout retry.
+    let timeouts = 0;
+    for (let attempt = 1; pending.length > 0; ) {
       const request: ReadRequest = encodeFieldRequest({ reads: pending.map((index) => reads[index]!) }, fieldProfiles);
       let reply: ReadReply;
       try {
@@ -685,7 +690,13 @@ export function newNodeClient(opts: {
           fieldProfiles,
         );
       } catch (err) {
-        throw mapSdkDataError(err, url, "POST", "/v1/read");
+        const mapped = mapSdkDataError(err, url, "POST", "/v1/read");
+        if (timeouts + 1 < READ_TIMEOUT_ATTEMPTS && mapped.code === "service_timeout") {
+          timeouts += 1;
+          await new Promise((resolve) => setTimeout(resolve, READ_TIMEOUT_BACKOFF_MS));
+          continue;
+        }
+        throw mapped;
       }
       if (reply.results.length !== pending.length) {
         throw new BrainError({
@@ -700,6 +711,7 @@ export function newNodeClient(opts: {
         if (attempt < ALTERNATE_KEY_FILLING_ATTEMPTS && isKeyFilling(result)) again.push(index);
       });
       pending = again;
+      attempt += 1;
     }
     return out;
   };
@@ -1237,6 +1249,10 @@ function recentRead(wire: string): ReadItem {
 
 // The node waits up to 10 seconds for a fill, so a few attempts cover a long one.
 const ALTERNATE_KEY_FILLING_ATTEMPTS = 12;
+// A read that misses its transport deadline is sent once more. The deadline
+// already bounds each attempt; this is not a longer wait on the same socket.
+const READ_TIMEOUT_ATTEMPTS = 2;
+const READ_TIMEOUT_BACKOFF_MS = 250;
 
 function isKeyFilling(result: ReadResult): boolean {
   return "error" in result && result.error.code === "key_filling";

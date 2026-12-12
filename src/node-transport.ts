@@ -9,6 +9,10 @@
 // list over its limit. This module adds only what brain needs around each call: a deadline
 // that grows with the body size, slow-call accounting, and the verbose lines.
 //
+// The bytes move through the SDK's `send`. That call rejects on its own timer. Bun does
+// not emit `error` when a unix-socket request is destroyed on timeout, so the timer is
+// what settles the promise and lets a timed-out read return.
+//
 // `brain raw` is the one passthrough: it moves the bytes of one request with the SDK's
 // `send` and prints the reply as the node sent it.
 import { existsSync } from "node:fs";
