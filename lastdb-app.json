@@ -1,6 +1,6 @@
 {
   "app_id": "brain",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "app_api_version": 2,
   "skills": {
     "brain-find-knowledge": {
@@ -28,7 +28,7 @@
     "entrypoint": "src/cli.ts"
   },
   "dependencies": {
-    "lastseek": "^0.3.8"
+    "lastseek": "^0.5.0"
   },
   "schemas": [
     {
