@@ -4,9 +4,10 @@ name: ci-required
 # `check` runs scripts/ci.sh (shell syntax, frozen install, typecheck). CI runs
 # no tests; the tests were deleted on 2026-10-09. `node-proof` runs the app on a
 # real node started by `lastdb dev`, with the published SDK from the candidate lockfile.
-# Which LastDB (Tom, 2026-12-07): the newest stable release is the gate. The newest
-# nightly runs the same steps as a warning: a failure there does not fail `ci-required`.
-# This app does not build LastDB and has no scheduled run for LastDB changes.
+# Which LastDB: nightly is the gate while stable is still 0.23.x and rejects app API 2.
+# A stable failure does not fail `ci-required`. Re-require stable after a stable
+# LastDB with app API 2 ships. This app does not build LastDB and has no scheduled
+# run for LastDB changes.
 # The final job `ci-required` is the
 # protected status name. Keep the job name verbatim.
 
@@ -48,8 +49,8 @@ jobs:
       fail-fast: false
       matrix:
         lastdb: [stable, nightly]
-    # The stable LastDB is the gate. The nightly is a warning.
-    continue-on-error: ${{ matrix.lastdb == 'nightly' }}
+    # Stable lane advisory until a stable LastDB with app API 2 ships; re-require it after that release.
+    continue-on-error: ${{ matrix.lastdb == 'stable' }}
     # LastDB ships only an Apple silicon build, so the node runs on macos-15.
     runs-on: macos-15
     timeout-minutes: 25
@@ -90,16 +91,19 @@ jobs:
           LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
         run: |
           set -euo pipefail
+          # Previous source must parse on app API 2. f2da073 fails with unknown field
+          # field_data_classifications. cff82113 fails with unknown field alternates.
+          previous=2ea9430d18c16b9c56009a10e9bb46bdfc1d2397
           git init --quiet "$BRAIN_OPERATION_ROOT/previous-source"
           git -C "$BRAIN_OPERATION_ROOT/previous-source" remote add origin https://github.com/EdgeVector/brain.git
-          git -C "$BRAIN_OPERATION_ROOT/previous-source" fetch --quiet --depth 1 origin f2da07347ac4ef57bd23fc26ee10fa8363dc0c7c
+          git -C "$BRAIN_OPERATION_ROOT/previous-source" fetch --quiet --depth 1 origin "$previous"
           git -C "$BRAIN_OPERATION_ROOT/previous-source" checkout --quiet --detach FETCH_HEAD
           git clone --quiet --no-hardlinks "$PWD" "$BRAIN_OPERATION_ROOT/registry-source"
-          test "$(git -C "$BRAIN_OPERATION_ROOT/previous-source" rev-parse HEAD)" = f2da07347ac4ef57bd23fc26ee10fa8363dc0c7c
+          test "$(git -C "$BRAIN_OPERATION_ROOT/previous-source" rev-parse HEAD)" = "$previous"
           test "$(git -C "$BRAIN_OPERATION_ROOT/registry-source" rev-parse HEAD)" = "$(git rev-parse HEAD)"
           printf 'Brain node-proof on LastDB %s `%s` (`%s`).\nPrevious source: %s\nCandidate source: %s\n' \
             "$LASTDB_CHANNEL" "$LASTDB_VERSION" "$LASTDB_REVISION" \
-            f2da07347ac4ef57bd23fc26ee10fa8363dc0c7c "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+            "$previous" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
       - name: Install the previous app on the generated node
         run: lastdb dev install owner "$BRAIN_OPERATION_ROOT/previous-source"
       - name: Registry install steps in a clean checkout (prepare, then probe)
@@ -110,7 +114,7 @@ jobs:
           lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh prepare "$BRAIN_OPERATION_ROOT/registry-source"
           lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh prepare "$BRAIN_OPERATION_ROOT/previous-source"
           lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh probe "$BRAIN_OPERATION_ROOT/previous-source"
-      - name: Write records and capture CLI and MCP with Brain 0.13.1
+      - name: Write records and capture CLI and MCP with the previous source
         run: |
           lastdb dev exec --as-app brain owner -- env LASTSEEK_BIN="$LASTSEEK_BIN" \
             bun "$BRAIN_OPERATION_ROOT/registry-source/scripts/capture-on-node.mjs" previous "$BRAIN_OPERATION_ROOT/previous-source"
@@ -289,11 +293,11 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               summary.write("Owned temporary source, configuration and capture paths removed after upload.\n")
           PY
-      - name: Warn when the nightly breaks this app
-        if: ${{ failure() && matrix.lastdb == 'nightly' }}
+      - name: Warn when the stable release breaks this app
+        if: ${{ failure() && matrix.lastdb == 'stable' }}
         shell: bash
         run: |
-          echo "::warning title=LastDB nightly::Brain does not pass on the newest LastDB nightly. This does not block. If the stable job passes, report the behavior Brain relies on to EdgeVector/lastdb, so it joins the app contract."
+          echo "::warning title=LastDB stable::Brain does not pass on the newest LastDB stable. Stable lane advisory until a stable LastDB with app API 2 ships; re-require it after that release."
 
   app-ci-rules:
     name: app-ci-rules

@@ -1,5 +1,6 @@
-// `brain raw <method> <path> [body]` — authenticated passthrough to the
-// LastDB node. Path must start with `/api/` or `/v1/` (app read/write).
+// `brain raw <method> <path> [body]` — passthrough to the LastDB node over
+// the SDK's socket. GET or POST; the path must start with `/api/` or `/v1/`
+// (app read/write). The body must be the route's contract request.
 //
 // Body sources:
 //   omitted | "-"   → read raw bytes from stdin
@@ -15,7 +16,8 @@ import {
 import type { Config } from "../config.ts";
 import { resolvePrintSinks } from "../format.ts";
 
-export const RAW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+// The LastDB contract has GET and POST routes only.
+export const RAW_METHODS = ["GET", "POST"] as const;
 export type RawMethod = (typeof RAW_METHODS)[number];
 
 export type RawOptions = {

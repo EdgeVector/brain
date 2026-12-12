@@ -52,7 +52,6 @@ export function canonicalSchema(schema: SchemaDefinition): SchemaDefinition {
   result.field_types = Object.fromEntries(fields.map(({name, field}) => [name, field.field_type]));
   result.field_descriptions = Object.fromEntries(fields.map(({name, field}) => [name, field.description]));
   result.field_versions = Object.fromEntries(fields.map(({name, field}) => [name, field.version]));
-  result.field_data_classifications = Object.fromEntries(fields.map(({name, field}) => [name, field.classification]));
   // A renamed definition receives new identities. Never reuse old identities.
   delete result.identity_hash;
   delete result.field_hashes;

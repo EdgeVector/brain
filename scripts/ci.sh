@@ -32,7 +32,7 @@ jq -e --arg version "$want_version" '
   .app_id == "brain" and .version == $version
   and (.dependencies | type == "object")
   and (.dependencies | to_entries | all(.value | type == "string" and length > 0))
-  and (.schemas | all(.record_keys.alternates == {}))
+  and (.schemas | all(.record_keys | has("alternates") | not))
   and (.schemas | all(. as $s | ($s.fields | all(. as $f | $s.field_types[$f] != null))))
   and (.schemas | all(. as $s | ($s.field_keys // {}) | keys | all(. as $k | $s.field_types[$k] != null)))
   and (.schemas | map(select(.field_keys != null) | .name)

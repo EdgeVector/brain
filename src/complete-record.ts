@@ -1,4 +1,4 @@
-import type { WriteItem } from "@lastdb/app-sdk";
+import type { FieldValues, KeyInput, WriteItem } from "@lastdb/app-sdk";
 
 import type { BatchMutationOp } from "./client.ts";
 
@@ -29,12 +29,13 @@ export function toAppMutation(
 ): WriteItem | null {
   const deleting = op.mutationType === "delete";
   if (deleting && !current) return null;
-  const key = { hash: op.keyHash, range: op.keyRange ? op.keyRange : null };
+  // A key carries a range only when the schema key has one; the contract has no null range.
+  const key: KeyInput = op.keyRange ? { hash: op.keyHash, range: op.keyRange } : { hash: op.keyHash };
   if (deleting) {
     if (!current?.revision) throw new Error("LastDB delete needs the record revision.");
     return { op: "delete", schema: schemaName, key, revision: current.revision };
   }
-  const fields = { ...current?.fields, ...op.fields } as WriteItem extends { record: infer R } ? R : never;
+  const fields: FieldValues = { ...current?.fields, ...op.fields };
   const link = op.file
     ? {
         path: op.file.path,

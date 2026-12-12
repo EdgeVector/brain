@@ -73,7 +73,6 @@ export type SchemaDefinition = {
   key: { hash_field?: string; range_field?: string };
   record_keys?: {
     primary: { kind: "hash" } | { kind: "hash_range"; range_type: FieldType };
-    alternates: Record<string, never>;
   };
   file_required?: boolean;
   // Fields marked as alternate keys. LastDB computes each record's entries
@@ -83,10 +82,6 @@ export type SchemaDefinition = {
   field_types: Record<string, FieldType>;
   field_descriptions: Record<string, string>;
   field_classifications?: Record<string, string[]>;
-  field_data_classifications: Record<
-    string,
-    { sensitivity_level: number; data_domain: string }
-  >;
 };
 
 export type AddSchemaRequest = {
@@ -145,8 +140,6 @@ export const DECISION_STATUSES = [
   "superseded",
 ] as const;
 
-const GENERAL = { sensitivity_level: 0, data_domain: "general" };
-
 // The seven-field shape shared by Design + all six Phase 6 kinds. Building
 // each per-kind schema from the same template ensures their structural
 // signatures match exactly; the per-kind `descriptive_name` + `purpose_statement`
@@ -182,16 +175,6 @@ const PHASE_6_FIELD_DESCRIPTIONS: Record<string, string> = {
   updated_at: "RFC 3339 timestamp",
 };
 
-const PHASE_6_DATA_CLASSIFICATIONS = {
-  slug: GENERAL,
-  title: GENERAL,
-  body: GENERAL,
-  status: GENERAL,
-  tags: GENERAL,
-  created_at: GENERAL,
-  updated_at: GENERAL,
-};
-
 function phase6Schema(
   descriptive_name: string,
   purpose_statement: string,
@@ -212,7 +195,6 @@ function phase6Schema(
         status: statuses.join("|"),
       },
       field_classifications: { title: ["word"], body: ["word"] },
-      field_data_classifications: { ...PHASE_6_DATA_CLASSIFICATIONS },
     },
     mutation_mappers: {},
   };
@@ -263,16 +245,6 @@ export const taskSchema: AddSchemaRequest = {
       updated_at: "RFC 3339 timestamp",
     },
     field_classifications: { title: ["word"], body: ["word"] },
-    field_data_classifications: {
-      slug: GENERAL,
-      title: GENERAL,
-      body: GENERAL,
-      status: GENERAL,
-      design_slug: GENERAL,
-      tags: GENERAL,
-      created_at: GENERAL,
-      updated_at: GENERAL,
-    },
   },
   mutation_mappers: {},
 };
@@ -374,19 +346,6 @@ export const decisionSchema: AddSchemaRequest = {
       updated_at: "RFC 3339 timestamp",
     },
     field_classifications: { title: ["word"], body: ["word"] },
-    field_data_classifications: {
-      slug: GENERAL,
-      title: GENERAL,
-      body: GENERAL,
-      status: GENERAL,
-      program: GENERAL,
-      gate_slug: GENERAL,
-      decided_by: GENERAL,
-      decided_on: GENERAL,
-      tags: GENERAL,
-      created_at: GENERAL,
-      updated_at: GENERAL,
-    },
   },
   mutation_mappers: {},
 };
@@ -487,13 +446,6 @@ export const tagIndexSchema: AddSchemaRequest = {
       created_at: ["no_index", "metadata"],
       updated_at: ["no_index", "metadata"],
     },
-    field_data_classifications: {
-      slug: GENERAL,
-      tag: GENERAL,
-      members: GENERAL,
-      created_at: GENERAL,
-      updated_at: GENERAL,
-    },
   },
   mutation_mappers: {},
 };
@@ -568,12 +520,6 @@ export const tagMemberSchema: AddSchemaRequest = {
       tmb_tag: ["no_index", "metadata"],
       tmb_copy: ["no_index", "metadata"],
     },
-    field_data_classifications: {
-      tmb_h: GENERAL,
-      tmb_r: GENERAL,
-      tmb_tag: GENERAL,
-      tmb_copy: GENERAL,
-    },
   },
   mutation_mappers: {},
 };
@@ -618,16 +564,6 @@ export const adminSnapshotSchema: AddSchemaRequest = {
         "JSON array containing a short active-programs rollup head",
       recent_heartbeats_json:
         "JSON array of recent heartbeat ids, timestamps, and outcomes",
-    },
-    field_data_classifications: {
-      slug: GENERAL,
-      source_app: GENERAL,
-      schema_version: GENERAL,
-      captured_at: GENERAL,
-      type_counts_json: GENERAL,
-      open_decisions_json: GENERAL,
-      active_programs_head_json: GENERAL,
-      recent_heartbeats_json: GENERAL,
     },
   },
   mutation_mappers: {},
@@ -688,15 +624,6 @@ export const attachmentIndexSchema: AddSchemaRequest = {
       created_at: ["no_index", "metadata"],
       updated_at: ["no_index", "metadata"],
     },
-    field_data_classifications: {
-      slug: GENERAL,
-      record_type: GENERAL,
-      record_slug: GENERAL,
-      filenames: GENERAL,
-      attachments_json: GENERAL,
-      created_at: GENERAL,
-      updated_at: GENERAL,
-    },
   },
   mutation_mappers: {},
 };
@@ -741,13 +668,6 @@ export const attachmentBlobSchema: AddSchemaRequest = {
       data: ["no_index", "binary"],
       created_at: ["no_index", "metadata"],
     },
-    field_data_classifications: {
-      content_hash: GENERAL,
-      size: GENERAL,
-      media_type: GENERAL,
-      data: { sensitivity_level: 0, data_domain: "binary" },
-      created_at: GENERAL,
-    },
   },
   mutation_mappers: {},
 };
@@ -782,12 +702,6 @@ export const attachmentFileSchema: AddSchemaRequest = {
       size: ["no_index", "metadata"],
       media_type: ["no_index", "metadata"],
       created_at: ["no_index", "metadata"],
-    },
-    field_data_classifications: {
-      content_hash: GENERAL,
-      size: GENERAL,
-      media_type: GENERAL,
-      created_at: GENERAL,
     },
   },
   mutation_mappers: {},
@@ -846,16 +760,6 @@ export const bodyFileSchema: AddSchemaRequest = {
       created_at: ["no_index", "metadata"],
       updated_at: ["no_index", "metadata"],
     },
-    field_data_classifications: {
-      file_key: GENERAL,
-      record_type: GENERAL,
-      record_slug: GENERAL,
-      record_field: GENERAL,
-      content_hash: GENERAL,
-      size: GENERAL,
-      created_at: GENERAL,
-      updated_at: GENERAL,
-    },
   },
   mutation_mappers: {},
 };
@@ -898,13 +802,6 @@ export const bodyChunkSchema: AddSchemaRequest = {
       chunk_text: ["no_index", "metadata"],
       content_hash: ["no_index", "metadata"],
       size: ["no_index", "metadata"],
-    },
-    field_data_classifications: {
-      file_key: GENERAL,
-      chunk_index: GENERAL,
-      chunk_text: GENERAL,
-      content_hash: GENERAL,
-      size: GENERAL,
     },
   },
   mutation_mappers: {},
@@ -1026,12 +923,10 @@ function supportSchema(opts: {
   const field_types: Record<string, FieldType> = {};
   const field_descriptions: Record<string, string> = {};
   const field_classifications: Record<string, string[]> = {};
-  const field_data_classifications: SchemaDefinition["field_data_classifications"] = {};
   for (const field of opts.fields) {
     field_types[field.name] = "String";
     field_descriptions[field.name] = field.description;
     field_classifications[field.name] = ["no_index", "metadata"];
-    field_data_classifications[field.name] = GENERAL;
   }
   return {
     schema: {
@@ -1047,7 +942,6 @@ function supportSchema(opts: {
       field_types,
       field_descriptions,
       field_classifications,
-      field_data_classifications,
     },
     mutation_mappers: {},
   };
@@ -1117,7 +1011,6 @@ export const brainCompactLocatorSchema: AddSchemaRequest = {
     field_types: { bcl_page: "String" },
     field_descriptions: { bcl_page: "Compact Brain list-locator v1 value: the current page id for the tuple digest" },
     field_classifications: { bcl_page: ["no_index", "metadata"] },
-    field_data_classifications: { bcl_page: GENERAL },
   },
   mutation_mappers: {},
 };

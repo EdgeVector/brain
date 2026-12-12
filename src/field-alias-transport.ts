@@ -1,15 +1,19 @@
 /** App-local field aliases scoped to exact registered schema identities.
- * Field values, cursor bytes, and key values remain opaque.
+ * Field values, cursor bytes, and key values remain opaque. The client applies them
+ * around each generated `read` and `write` call; `brain raw` applies them on those routes.
  */
-import type { Transport } from "@lastdb/app-sdk";
 export type FieldAliasProfiles = Record<string, Record<string, string>>;
 type ObjectValue = Record<string, unknown>;
-const dataRoute = /^\/(?:api\/app\/search|v1\/(?:read|write))(?:\/|$)/;
+const dataRoute = /^\/v1\/(?:read|write)(?:[?#]|$)/;
+/** True for the two data routes whose bodies carry field names. */
+export function isFieldDataRoute(path: string): boolean {
+  return dataRoute.test(path);
+}
 function object(value: unknown): ObjectValue | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as ObjectValue : null;
 }
 function profile(value: ObjectValue, profiles: FieldAliasProfiles): Record<string, string> | undefined {
-  const id = value.schema_name ?? value.schema;
+  const id = value.schema;
   return typeof id === "string" && Object.hasOwn(profiles, id) ? profiles[id] : undefined;
 }
 function rename(name: string, aliases: Record<string, string>, strict: boolean): string {
@@ -28,71 +32,41 @@ function renameObject(value: ObjectValue, aliases: Record<string,string>, strict
     return [target, item];
   }));
 }
+// A WriteRequest carries field names only in each mutation's `record`. A ReadRequest names none.
 function encodeItem(input: unknown, profiles: FieldAliasProfiles): unknown {
-  if (Array.isArray(input)) return input.map((item) => encodeItem(item, profiles));
   const value = object(input);
-  if (!value) return input;
-  const result = {...value};
-  const aliases = profile(value, profiles);
-  if (aliases) {
-    for (const key of ["fields", "fields_and_values", "additional_fields", "record"]) {
-      const fields = value[key];
-      if (Array.isArray(fields)) result[key] = fields.map((field) => typeof field === "string" ? rename(field, aliases, true) : field);
-      else if (object(fields)) result[key] = renameObject(fields as ObjectValue, aliases, true);
-    }
-    if (typeof value.field === "string") result.field = rename(value.field,aliases,true);
-    const expected = object(value.expected);
-    if (expected && typeof expected.field === "string") result.expected = {...expected, field:rename(expected.field, aliases, true)};
-  }
-  if (object(value.mutation)) result.mutation = encodeItem(value.mutation, profiles);
-  for (const key of ["mutations", "reads", "keys", "legs"]) {
-    if (Array.isArray(value[key])) result[key] = (value[key] as unknown[]).map((item) => encodeItem(item, profiles));
-  }
-  return result;
+  if (!value || !Array.isArray(value.mutations)) return input;
+  return { ...value, mutations: value.mutations.map((item) => {
+    const mutation = object(item);
+    const aliases = mutation ? profile(mutation, profiles) : undefined;
+    const record = mutation ? object(mutation.record) : null;
+    return mutation && aliases && record ? { ...mutation, record: renameObject(record, aliases, true) } : item;
+  }) };
 }
-function decodeItem(input: unknown, profiles: FieldAliasProfiles, fallback?: Record<string,string>): unknown {
-  if (Array.isArray(input)) return input.map((item) => decodeItem(item, profiles, fallback));
-  const value = object(input);
-  if (!value) return input;
-  const aliases = profile(value, profiles) ?? fallback;
-  const result = {...value};
-  if (aliases) {
-    const inverse = Object.fromEntries(Object.entries(aliases).map(([local, canonical]) => [canonical, local]));
-    for (const key of ["fields", "metadata", "record"]) {
-      const fields = object(value[key]);
-      if (fields) result[key] = renameObject(fields, inverse, false);
-    }
-  }
-  for (const key of ["results", "result", "response", "rows", "records", "data", "hits"]) {
-    if (value[key] !== undefined) result[key] = decodeItem(value[key], profiles, aliases);
-  }
-  return result;
+// A ReadReply carries field names only in `results[].records[].record`.
+function decodeItem(input: unknown, aliases?: Record<string,string>): unknown {
+  const page = object(input);
+  if (!page || !aliases || !Array.isArray(page.records)) return input;
+  const inverse = Object.fromEntries(Object.entries(aliases).map(([local, canonical]) => [canonical, local]));
+  return { ...page, records: page.records.map((item) => {
+    const entry = object(item);
+    const record = entry ? object(entry.record) : null;
+    return entry && record ? { ...entry, record: renameObject(record, inverse, false) } : item;
+  }) };
 }
-export function encodeFieldRequest(path: string, body: unknown, profiles: FieldAliasProfiles = {}): unknown {
-  if (!dataRoute.test(path)) return body;
-  return encodeItem(body, profiles);
+export function encodeFieldRequest<T>(body: T, profiles: FieldAliasProfiles = {}): T {
+  return encodeItem(body, profiles) as T;
 }
-export function decodeFieldReply(path: string, request: unknown, reply: unknown, profiles: FieldAliasProfiles = {}): unknown {
-  if (!dataRoute.test(path)) return reply;
+export function decodeFieldReply<T>(request: unknown, reply: T, profiles: FieldAliasProfiles = {}): T {
   const input = object(request);
   const output = object(reply);
   if (input && Array.isArray(input.reads) && output && Array.isArray(output.results)) {
     return { ...output, results: output.results.map((item, index) => {
       const read = object((input.reads as unknown[])[index]);
-      return decodeItem(item, profiles, read ? profile(read, profiles) : undefined);
-    }) };
+      return decodeItem(item, read ? profile(read, profiles) : undefined);
+    }) } as T;
   }
-  return decodeItem(reply, profiles, input ? profile(input, profiles) : undefined);
-}
-export function fieldAliasTransport(inner: Transport, profiles: FieldAliasProfiles = {}): Transport {
-  return {
-    target:inner.target,
-    async send(method, path, options) {
-      const body = options?.body;
-      const result = await inner.send(method, path, {...options, body:encodeFieldRequest(path, body, profiles)});
-      return {...result, body:decodeFieldReply(path, body, result.body, profiles)};
-    },
-  };
+  return reply;
 }
 export function parseFieldAliases(input: unknown): FieldAliasProfiles | undefined {
   if (input === undefined) return undefined;
