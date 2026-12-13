@@ -4,9 +4,9 @@ name: ci-required
 # `check` runs scripts/ci.sh (shell syntax, frozen install, typecheck). CI runs
 # no tests; the tests were deleted on 2026-10-09. `node-proof` runs the app on a
 # real node started by `lastdb dev`, with the published SDK from the candidate lockfile.
-# Which LastDB: nightly is the gate while stable is still 0.23.x and rejects app API 3.
+# Which LastDB: nightly is the gate while stable is still 0.23.x and rejects app API 5.
 # A stable failure does not fail `ci-required`. Re-require stable after a stable
-# LastDB with app API 3 ships. This app does not build LastDB and has no scheduled
+# LastDB with app API 5 ships. This app does not build LastDB and has no scheduled
 # run for LastDB changes.
 # The final job `ci-required` is the
 # protected status name. Keep the job name verbatim.
@@ -49,7 +49,7 @@ jobs:
       fail-fast: false
       matrix:
         lastdb: [stable, nightly]
-    # Stable lane advisory until a stable LastDB with app API 3 ships; re-require it after that release.
+    # Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release.
     continue-on-error: ${{ matrix.lastdb == 'stable' }}
     # LastDB ships only an Apple silicon build, so the node runs on macos-15.
     runs-on: macos-15
@@ -91,9 +91,9 @@ jobs:
           LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
         run: |
           set -euo pipefail
-          # Previous source must declare app API 3: a node binds one app API version and refuses
-          # owner_app_id in a declared schema. This is the first Brain source on app API 3 (4.0.0).
-          previous=39bdaf717f67a86811e80d7c95a507e6de18b4a0
+          # Use the first API 5 Brain source for the same-node reinstall and reopen.
+          # A node refuses an API 3 app before it can write its first record.
+          previous=cf35e41b8c3efa0d666e97d7f0655eb558370db3
           git init --quiet "$BRAIN_OPERATION_ROOT/previous-source"
           git -C "$BRAIN_OPERATION_ROOT/previous-source" remote add origin https://github.com/EdgeVector/brain.git
           git -C "$BRAIN_OPERATION_ROOT/previous-source" fetch --quiet --depth 1 origin "$previous"
@@ -297,7 +297,7 @@ jobs:
         if: ${{ failure() && matrix.lastdb == 'stable' }}
         shell: bash
         run: |
-          echo "::warning title=LastDB stable::Brain does not pass on the newest LastDB stable. Stable lane advisory until a stable LastDB with app API 3 ships; re-require it after that release."
+          echo "::warning title=LastDB stable::Brain does not pass on the newest LastDB stable. Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release."
 
   app-ci-rules:
     name: app-ci-rules

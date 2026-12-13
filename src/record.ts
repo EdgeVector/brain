@@ -721,7 +721,7 @@ export async function listLiveSlugsPage(
 }
 
 /**
- * One body-free page per schema hash, in one `/v1/read`. A missing record is
+ * One body-free page per schema hash, in one `/app/read`. A missing record is
  * an empty page. Any other item error is returned on that hash. A failure of
  * the request itself throws: the per-schema HTTP isolation of the old fan-out
  * is gone, because the schemas share one request.
@@ -925,7 +925,7 @@ async function hydrateProbed(
 }
 
 /**
- * One point per probe, in one `/v1/read`, results in probe order.
+ * One point per probe, in one `/app/read`, results in probe order.
  * `not_found` is a miss. Any other item error is `error` on that probe, which
  * is what a single `findBySlug` threw for that type. Tombstones are misses,
  * and only after hydration, matching `findBySlug`. A failure of the request

@@ -374,7 +374,7 @@ export function newLastDbDeliveryClient(node: NodeClient): LastDbDeliveryClient 
   const unavailable = (path: string): never => {
     throw new BrainError({
       code: "app_api_route_unavailable",
-      message: `Brain does not call ${path}. A restricted app uses POST /v1/read and POST /v1/write.`,
+      message: `Brain does not call ${path}. A restricted app uses POST /app/read and POST /app/write.`,
     });
   };
   return {

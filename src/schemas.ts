@@ -37,7 +37,7 @@
 
 // The app id that owns every brain schema. The node names a declared schema
 // `<app id>/<name>` from the app that declares it (`brain/Concept`), so a
-// declaration carries no owner member: app API 3 refuses `owner_app_id` in a
+// declaration carries no owner member: app API 5 refuses `owner_app_id` in a
 // declared schema. So `brain/Concept` and `kanban/Concept` are distinct
 // schemas even with identical fields.
 export const OWNER_APP_ID = "brain";

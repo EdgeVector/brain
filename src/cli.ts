@@ -758,8 +758,8 @@ Body argument is treated as the literal request body; omit or pass \`-\`
 to read from stdin. Exits 0 on 2xx, 1 otherwise.
 
 Examples:
-  brain raw GET /v1/version
-  brain raw POST /v1/read '{"reads":[{"schema":"brain/Concept","key":{"hash":"my-slug"}}]}'`,
+  brain raw GET /app/version
+  brain raw POST /app/read '{"reads":[{"schema":"brain/Concept","key":{"hash":"my-slug"}}]}'`,
   delete: `brain delete <slug> [--type T] [--force] [--json]
 brain delete --tag T [--type T] [--status S] [--yes] [--force] [--json]
 

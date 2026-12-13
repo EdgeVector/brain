@@ -125,7 +125,7 @@ async function keyPageVia(node: NodeClient, req: KeyPageRequest): Promise<NamedP
   return pageFromRows(req, page.rows, page.nextCursor);
 }
 
-/** One `/v1/read` for every page. A longer list is chunked at 64. */
+/** One `/app/read` for every page. A longer list is chunked at 64. */
 export async function keyPages(
   node: NodeClient,
   requests: readonly KeyPageRequest[],
