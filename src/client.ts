@@ -12,7 +12,7 @@ import { encodeFieldRequest, decodeFieldReply, isFieldDataRoute, type FieldAlias
 // every Error Registry row maps to an actionable message in one place.
 //
 // Record reads and writes go through the generated LastDB client (`read` and
-// `write`, app API version 3). The restricted app socket serves only those routes.
+// `write`). The SDK declares the app API version for both operations.
 // Schema declaration, identity, and consent are not called. `GET /app/version` is
 // asked only by `brain doctor`.
 
@@ -22,6 +22,7 @@ import { isAbsolute } from "node:path";
 import {
   AppApiError,
   ContractMismatchError,
+  LASTDB_APP_API_VERSION,
   NodeVersionError,
   resolveSocketPath,
   SplitCallError,
@@ -1775,7 +1776,7 @@ function mapSdkDataError(
       code: "contract_mismatch",
       message: `LastDB ${method} ${path} is outside the LastDB API contract: ${err.message}.`,
       hint:
-        "The node and brain speak different LastDB API contracts (brain uses app API version 3). " +
+        `Brain uses LastDB app API version ${LASTDB_APP_API_VERSION}. ` +
         "Upgrade LastDB or brain so both match. The node is up; do not restart it.",
       cause: err,
     });
@@ -1875,7 +1876,7 @@ const API_ERROR_RULES: ApiErrorRule[] = [
     build: (_status, error, path) => ({
       code: "version_mismatch",
       message: `Node rejected ${path}: ${error.message}.`,
-      hint: "Brain speaks LastDB app API version 3. Upgrade LastDB or brain so both speak the same version.",
+      hint: `Brain uses LastDB app API version ${LASTDB_APP_API_VERSION}. Upgrade LastDB or Brain so both use the same version.`,
       agentHint: "The LastDB node and brain speak different app API versions. Ask the owner to upgrade; do not rewrite the request.",
     }),
   },

@@ -142,3 +142,5 @@ schemas, keys, configuration and CLI/MCP shapes are unchanged.
 ## 5.0.0
 
 This release requires LastDB app API 5. Nodes on earlier app APIs must use the previous compatible release. Required app versions are `lastseek ^0.7.0`.
+
+5.0.1 reads the compatibility hint from the installed SDK. The app API and data are unchanged.
