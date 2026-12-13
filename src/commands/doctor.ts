@@ -224,7 +224,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
   }
 
   // Reachability is one keyed read. Identity and health routes are not on the
-  // app socket; the version is `GET /v1/version`.
+  // app socket; the version is `GET /app/version`.
   let provisioned = false;
   let nodeReachable = false;
   const designPin = cfg.schemaHashes.design;
@@ -451,7 +451,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
   return finalize(checks, print, opts.json);
 }
 
-// `GET /v1/version`: the node binds one app API version and this brain speaks one.
+// `GET /app/version`: the node binds one app API version and this brain speaks one.
 async function runNodeApiVersionCheck(nodeClient: NodeClient): Promise<CheckResult> {
   if (!nodeClient.nodeVersion) {
     return { name: "node-api-version", ok: true, tag: "SKIP", detail: "This client cannot ask the node's version." };

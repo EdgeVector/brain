@@ -13,7 +13,7 @@ import { encodeFieldRequest, decodeFieldReply, isFieldDataRoute, type FieldAlias
 //
 // Record reads and writes go through the generated LastDB client (`read` and
 // `write`, app API version 3). The restricted app socket serves only those routes.
-// Schema declaration, identity, and consent are not called. `GET /v1/version` is
+// Schema declaration, identity, and consent are not called. `GET /app/version` is
 // asked only by `brain doctor`.
 
 import { cpus, homedir, loadavg } from "node:os";
@@ -441,7 +441,7 @@ export type BatchMutationOptions = {
   durability?: "durable";
 };
 
-/** One point inside a batched POST /v1/read. `range` null reads a hash key. */
+/** One point inside a batched POST /app/read. `range` null reads a hash key. */
 export type BatchPointRead = {
   kind: "point";
   schemaHash: string;
@@ -451,7 +451,7 @@ export type BatchPointRead = {
   file?: boolean;
 };
 
-/** One range page of the primary key inside a batched POST /v1/read. */
+/** One range page of the primary key inside a batched POST /app/read. */
 export type BatchRangeRead = {
   kind: "range";
   schemaHash: string;
@@ -468,7 +468,7 @@ export type BatchRangeRead = {
  */
 export type ViaRange = { hash?: string; prefix?: unknown[]; start?: unknown[]; end?: unknown[] };
 
-/** One page of a read through a marked field inside a batched POST /v1/read. */
+/** One page of a read through a marked field inside a batched POST /app/read. */
 export type BatchViaRead = {
   kind: "via";
   schemaHash: string;
@@ -516,7 +516,7 @@ export type NodeClient = {
   // version on its node-reachable line; a failure here must NOT be treated as
   // the node being down (the auto-identity probe owns that verdict).
   health(): Promise<HealthResult>;
-  // GET /v1/version (the SDK's `checkVersion()`): the node's one app API
+  // GET /app/version (the SDK's `checkVersion()`): the node's one app API
   // version, build, capabilities and extensions. A node that serves another app
   // API version is a `version_mismatch` BrainError. Only `brain doctor` asks.
   nodeVersion?(): Promise<AppVersionReply>;
@@ -612,7 +612,7 @@ export type NodeClient = {
     fields: string[];
     keys: Array<{ hash: string; range?: string }>;
   }): Promise<QueryRow[]>;
-  // One POST /v1/read for many independent items. Results line up with
+  // One POST /app/read for many independent items. Results line up with
   // `items`. At most 64 items go on one request; a longer list is sent as
   // successive requests. A missing record is an empty row, not an error.
   // Any other item error is returned on that item so the caller can apply
@@ -689,11 +689,11 @@ export function newNodeClient(opts: {
       try {
         reply = decodeFieldReply(
           request,
-          await nodeCall("POST /v1/read", 0, verbose, (options) => sdk.read(request, options)),
+          await nodeCall("POST /app/read", 0, verbose, (options) => sdk.read(request, options)),
           fieldProfiles,
         );
       } catch (err) {
-        const mapped = mapSdkDataError(err, url, "POST", "/v1/read");
+        const mapped = mapSdkDataError(err, url, "POST", "/app/read");
         if (timeouts + 1 < READ_TIMEOUT_ATTEMPTS && mapped.code === "service_timeout") {
           timeouts += 1;
           await new Promise((resolve) => setTimeout(resolve, READ_TIMEOUT_BACKOFF_MS));
@@ -723,8 +723,8 @@ export function newNodeClient(opts: {
     if (mutations.length === 0) return { written: 0, revisions: [] as string[] };
     const request: WriteRequest = encodeFieldRequest({ mutations }, fieldProfiles);
     try {
-      verbose(`→ NODE POST /v1/write count=${mutations.length}`);
-      const written = await nodeCall("POST /v1/write", jsonBytes(request), verbose, (options) => sdk.write(request, options));
+      verbose(`→ NODE POST /app/write count=${mutations.length}`);
+      const written = await nodeCall("POST /app/write", jsonBytes(request), verbose, (options) => sdk.write(request, options));
       if (written.status !== "applied") {
         // A node whose key may only propose answers `pending`: no record has changed.
         throw new BrainError({
@@ -732,10 +732,10 @@ export function newNodeClient(opts: {
           message: "LastDB took the write as a proposal; the record has not changed yet.",
         });
       }
-      verbose(`← NODE POST /v1/write written=${written.written}`);
+      verbose(`← NODE POST /app/write written=${written.written}`);
       return written;
     } catch (err) {
-      throw mapSdkDataError(err, url, "POST", "/v1/write");
+      throw mapSdkDataError(err, url, "POST", "/app/write");
     }
   };
 
@@ -933,7 +933,7 @@ export function newNodeClient(opts: {
             cause: err,
           });
         }
-        throw mapSdkDataError(err, url, "GET", "/v1/version");
+        throw mapSdkDataError(err, url, "GET", "/app/version");
       }
     },
     bootstrap() {
@@ -1249,7 +1249,7 @@ function wireSchemaName(schemaHash: string): string {
 function appRouteUnavailable(path: string): never {
   throw new BrainError({
     code: "app_api_route_unavailable",
-    message: `Brain does not call ${path}. A restricted app uses POST /v1/read and POST /v1/write.`,
+    message: `Brain does not call ${path}. A restricted app uses POST /app/read and POST /app/write.`,
   });
 }
 
