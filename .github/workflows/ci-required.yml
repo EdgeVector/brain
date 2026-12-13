@@ -91,9 +91,9 @@ jobs:
           LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
         run: |
           set -euo pipefail
-          # Previous source must declare app API 5: a node binds one app API version and refuses
-          # owner_app_id in a declared schema. This is the first Brain source on app API 5 (4.0.0).
-          previous=39bdaf717f67a86811e80d7c95a507e6de18b4a0
+          # Use the first API 5 Brain source for the same-node reinstall and reopen.
+          # A node refuses an API 3 app before it can write its first record.
+          previous=cf35e41b8c3efa0d666e97d7f0655eb558370db3
           git init --quiet "$BRAIN_OPERATION_ROOT/previous-source"
           git -C "$BRAIN_OPERATION_ROOT/previous-source" remote add origin https://github.com/EdgeVector/brain.git
           git -C "$BRAIN_OPERATION_ROOT/previous-source" fetch --quiet --depth 1 origin "$previous"
