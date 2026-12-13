@@ -91,9 +91,9 @@ jobs:
           LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
         run: |
           set -euo pipefail
-          # Previous source must parse on app API 3. f2da073 fails with unknown field
-          # field_data_classifications. cff82113 fails with unknown field alternates.
-          previous=2ea9430d18c16b9c56009a10e9bb46bdfc1d2397
+          # Previous source must declare app API 3: a node binds one app API version and refuses
+          # owner_app_id in a declared schema. This is the first Brain source on app API 3 (4.0.0).
+          previous=39bdaf717f67a86811e80d7c95a507e6de18b4a0
           git init --quiet "$BRAIN_OPERATION_ROOT/previous-source"
           git -C "$BRAIN_OPERATION_ROOT/previous-source" remote add origin https://github.com/EdgeVector/brain.git
           git -C "$BRAIN_OPERATION_ROOT/previous-source" fetch --quiet --depth 1 origin "$previous"
