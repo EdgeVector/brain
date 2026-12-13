@@ -223,8 +223,8 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
     }
   }
 
-  // Reachability is one keyed read. Identity, health, and version routes are
-  // not on the app socket.
+  // Reachability is one keyed read. Identity and health routes are not on the
+  // app socket; the version is `GET /v1/version`.
   let provisioned = false;
   let nodeReachable = false;
   const designPin = cfg.schemaHashes.design;
@@ -241,12 +241,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
       ok: true,
       detail: nodeReachabilityTransportDetail(cfg.nodeUrl, nodeSocketPath),
     });
-    checks.push({
-      name: "node-api-version",
-      ok: true,
-      tag: "SKIP",
-      detail: "The generated LastDB client checks the contract on every call.",
-    });
+    checks.push(await runNodeApiVersionCheck(nodeClient));
     checks.push({
       name: "node-provisioned",
       ok: true,
@@ -261,12 +256,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
       detail: nameRequired ?? doctorReachabilityDetail(err, "node", cfg.nodeUrl),
       fix: nameRequired !== null ? "run `brain init`" : isNodeReachableButErroring(err) ? nodeHttpErrorHint(err) : nodeDownHint(),
     });
-    checks.push({
-      name: "node-api-version",
-      ok: true,
-      tag: "SKIP",
-      detail: "The generated LastDB client checks the contract on every call.",
-    });
+    checks.push(skippedByNodeUnreachable("node-api-version"));
     checks.push(skippedByNodeUnreachable("node-provisioned"));
     verbose?.(`node-reachable: FAIL`);
   }
@@ -459,6 +449,24 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
   }
 
   return finalize(checks, print, opts.json);
+}
+
+// `GET /v1/version`: the node binds one app API version and this brain speaks one.
+async function runNodeApiVersionCheck(nodeClient: NodeClient): Promise<CheckResult> {
+  if (!nodeClient.nodeVersion) {
+    return { name: "node-api-version", ok: true, tag: "SKIP", detail: "This client cannot ask the node's version." };
+  }
+  try {
+    const reply = await nodeClient.nodeVersion();
+    return { name: "node-api-version", ok: true, detail: `app API ${reply.app_api_version} (LastDB ${reply.build})` };
+  } catch (err) {
+    return {
+      name: "node-api-version",
+      ok: false,
+      detail: err instanceof Error ? err.message : String(err),
+      fix: err instanceof BrainError && err.hint ? err.hint : "Upgrade LastDB or brain so both speak the same app API version.",
+    };
+  }
 }
 
 // The node serves every route on the one socket the SDK finds. Name that socket when it exists.

@@ -1,6 +1,6 @@
 /** Standard vocabulary for publication. Local aliases never become canonical fields. */
 import vocabulary from "./canonical-fields.json" with { type: "json" };
-import { UNIQUE_SCHEMAS, schemaConfigKeys, type SchemaDefinition } from "./schemas.ts";
+import { OWNER_APP_ID, UNIQUE_SCHEMAS, schemaConfigKeys, type SchemaDefinition } from "./schemas.ts";
 import type { FieldAliasProfiles } from "./field-alias-transport.ts";
 
 type Definition = { description: string; field_type: unknown; version: number; classification: unknown };
@@ -53,7 +53,6 @@ export function canonicalSchema(schema: SchemaDefinition): SchemaDefinition {
   result.field_descriptions = Object.fromEntries(fields.map(({name, field}) => [name, field.description]));
   result.field_versions = Object.fromEntries(fields.map(({name, field}) => [name, field.version]));
   // A renamed definition receives new identities. Never reuse old identities.
-  delete result.identity_hash;
   delete result.field_hashes;
   delete result.field_key_ids;
   return result as unknown as SchemaDefinition;
@@ -73,7 +72,7 @@ export function canonicalProfilesForHashes(hashes: Record<string,string>): Field
       profiles[hash] = aliases;
     }
     const schema = entry.schema.schema;
-    const name = schema.name.includes("/") ? schema.name : `${schema.owner_app_id}/${schema.name}`;
+    const name = schema.name.includes("/") ? schema.name : `${OWNER_APP_ID}/${schema.name}`;
     profiles[name] = aliases;
   }
   return profiles;

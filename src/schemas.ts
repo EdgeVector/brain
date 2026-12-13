@@ -35,15 +35,11 @@
 // each owned name (`brain/<Name>`). The descriptive_name is for
 // human-facing display only.
 
-// The app id that owns every brain schema. Under app_identity v3.1,
-// `owner_app_id` is part of the schema's identity: the node normalizes
-// `name: "Concept"` + `owner_app_id: "brain"` to the canonical name
-// `brain/Concept` (design doc, "owner_app_id participates in
-// identity_hash"). So `brain/Concept` and `kanban/Concept` are distinct
-// identities even with identical fields. The publish path (`lastdb app
-// publish`, run by the developer in the migration runbook) authorizes
-// this claim; brain's own schema definitions just declare ownership so
-// the node resolves short names to the brain/* namespace at boot.
+// The app id that owns every brain schema. The node names a declared schema
+// `<app id>/<name>` from the app that declares it (`brain/Concept`), so a
+// declaration carries no owner member: app API 3 refuses `owner_app_id` in a
+// declared schema. So `brain/Concept` and `kanban/Concept` are distinct
+// schemas even with identical fields.
 export const OWNER_APP_ID = "brain";
 
 export type OrderPart = string | { field: string; order: "largest_first" };
@@ -55,12 +51,6 @@ export type FieldType = "String" | "DateTime" | "Any" | { Array: "String" };
 
 export type SchemaDefinition = {
   name: string;
-  // App-identity ownership. Folded into the identity hash; the schema is
-  // stored under the canonical name `{owner_app_id}/{name}` (= `brain/<Name>`).
-  // Set on every brain schema; optional in the TS type so externally-loaded
-  // schema definitions (e.g. legacy definitions, or future non-brain
-  // catalogues) can omit it without a TS error.
-  owner_app_id?: string;
   descriptive_name: string;
   // Dual-signal canonicalization consults this alongside the structural
   // signal. Defaults to `descriptive_name` when omitted; the Phase 6 schemas
@@ -183,7 +173,6 @@ function phase6Schema(
   return {
     schema: {
       name: descriptive_name,
-      owner_app_id: OWNER_APP_ID,
       descriptive_name,
       purpose_statement,
       schema_type: "Hash",
@@ -209,7 +198,6 @@ export const designSchema: AddSchemaRequest = phase6Schema(
 export const taskSchema: AddSchemaRequest = {
   schema: {
     name: "Task",
-    owner_app_id: OWNER_APP_ID,
     descriptive_name: "Task",
     purpose_statement: "Task",
     schema_type: "Hash",
@@ -300,7 +288,6 @@ export const sopSchema: AddSchemaRequest = phase6Schema(
 export const decisionSchema: AddSchemaRequest = {
   schema: {
     name: "Decision",
-    owner_app_id: OWNER_APP_ID,
     descriptive_name: "Decision",
     purpose_statement:
       "A call a human made — the choice, its rationale, and outcome — kept as an auditable trail",
@@ -393,7 +380,6 @@ export const BODY_CHUNK_SCHEMA_KEY = "__bodychunk__";
 export const tagIndexSchema: AddSchemaRequest = {
   schema: {
     name: "TagIndex",
-    owner_app_id: OWNER_APP_ID,
     descriptive_name: "TagIndex",
     purpose_statement:
       "Inverted index mapping a tag to the records that carry it, maintained by fbrain to make tag-filtered reads scale with tag cardinality instead of corpus size",
@@ -489,7 +475,6 @@ export const TAG_MEMBER_FIELDS = [
 export const tagMemberSchema: AddSchemaRequest = {
   schema: {
     name: "TagMembership",
-    owner_app_id: OWNER_APP_ID,
     descriptive_name: "TagMembership_hashrange_v1",
     purpose_statement:
       "Per-member rows of the fbrain tag and backlink membership layout: one row names one record that carries one tag or links to one target, so adding or removing a member is a single small write and a read is a keyed partition read",
@@ -527,7 +512,6 @@ export const tagMemberSchema: AddSchemaRequest = {
 export const adminSnapshotSchema: AddSchemaRequest = {
   schema: {
     name: "BrainAdminSnapshot",
-    owner_app_id: OWNER_APP_ID,
     descriptive_name: "BrainAdminSnapshot",
     purpose_statement:
       "Privacy-safe fbrain admin dashboard rollup for delivery as a LastDB slice; stores counts and short summaries only, never full brain bodies or secrets",
@@ -577,7 +561,6 @@ export const adminSnapshotSchema: AddSchemaRequest = {
 export const attachmentIndexSchema: AddSchemaRequest = {
   schema: {
     name: "BrainAttachmentIndex",
-    owner_app_id: OWNER_APP_ID,
     descriptive_name: "BrainAttachmentIndex",
     purpose_statement:
       "Per-record list of file attachments on an fbrain knowledge record; filename metadata is searchable, attachment content is not",
@@ -640,7 +623,6 @@ export const attachmentIndexSchema: AddSchemaRequest = {
 export const attachmentBlobSchema: AddSchemaRequest = {
   schema: {
     name: "BrainAttachmentBlob",
-    owner_app_id: OWNER_APP_ID,
     descriptive_name: "BrainAttachmentBlob",
     purpose_statement:
       "Content-addressed file bytes backing fbrain attachments; binary payload intentionally excluded from all search indexes",
@@ -678,7 +660,6 @@ export const attachmentBlobSchema: AddSchemaRequest = {
 export const attachmentFileSchema: AddSchemaRequest = {
   schema: {
     name: "BrainAttachmentFile",
-    owner_app_id: OWNER_APP_ID,
     descriptive_name: "BrainAttachmentFile",
     purpose_statement:
       "Content-addressed record backing an fbrain attachment; the bytes are the record's own LastDB file, never a field value",
@@ -714,7 +695,6 @@ export const attachmentFileSchema: AddSchemaRequest = {
 export const bodyFileSchema: AddSchemaRequest = {
   schema: {
     name: "BrainBodyFile",
-    owner_app_id: OWNER_APP_ID,
     descriptive_name: "BrainBodyFile",
     purpose_statement:
       "Sidecar whose LastDB file holds the full long text of one fbrain record field (body, papercut evidence); the record keeps only a bounded head and a marker line",
@@ -775,7 +755,6 @@ export const BODY_CHUNK_FIELDS = ["file_key", "chunk_index", "chunk_text", "cont
 export const bodyChunkSchema: AddSchemaRequest = {
   schema: {
     name: "BrainBodyChunk",
-    owner_app_id: OWNER_APP_ID,
     descriptive_name: "BrainBodyChunk",
     purpose_statement:
       "One part of the full long text of one fbrain record field (body); the parts under one body file key, in position order, join to the full text, and the record keeps only a bounded head and a marker line",
@@ -931,7 +910,6 @@ function supportSchema(opts: {
   return {
     schema: {
       name: opts.name,
-      owner_app_id: OWNER_APP_ID,
       descriptive_name: opts.name,
       purpose_statement: opts.purpose,
       schema_type: opts.schemaType,
@@ -1001,7 +979,6 @@ export const brainCompactLocatorSchema: AddSchemaRequest = {
   schema: {
     name: "BrainCompactListLocator_v1",
     descriptive_name: "BrainCompactListLocator_v1",
-    owner_app_id: OWNER_APP_ID,
     purpose_statement: "One exact compact list-locator value addressed by the digest of its list and card identity; no ordered range",
     schema_type: "Hash",
     // Explicit request coordinates address the sole field's key. There

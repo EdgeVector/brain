@@ -93,16 +93,20 @@ export function jsonBytes(body: unknown): number {
   return Buffer.byteLength(JSON.stringify(body), "utf8");
 }
 
-/** One raw request for `brain raw`: the SDK's byte transport, the reply untouched. */
+/**
+ * One raw request for `brain raw`: the SDK's byte transport, the reply untouched.
+ * It names the app as the generated client does; the app socket refuses a request without it.
+ */
 export async function rawNodeRequest(
   method: "GET" | "POST",
   path: string,
   body: string | undefined,
   verbose: Verbose | undefined,
+  appId: string,
 ): Promise<Reply> {
   const bytes = body === undefined ? undefined : Buffer.from(body, "utf8");
   return nodeCall(`${method} ${pathOnly(path)}`, bytes?.byteLength ?? 0, verbose, (options) =>
-    send(discoverSocketPath(), method, path, { "X-LastDB-Client": "brain" }, bytes, options.timeoutMs ?? writeTimeoutMs(0)),
+    send(discoverSocketPath(), method, path, { "X-LastDB-App": appId, "X-LastDB-Client": "brain" }, bytes, options.timeoutMs ?? writeTimeoutMs(0)),
   );
 }
 
