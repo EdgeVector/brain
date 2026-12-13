@@ -42,7 +42,7 @@ The starting point is the accepted 0.13.1 source
 | Records | Preserve the ten record types, their fields and status meanings, per-type slug identity, timestamps, full-body reads, append semantics, shrink protection, links and attachment bytes/pointers. Mutations use the resolved primary identity and retain unrelated fields. |
 | Storage | Preserve every owned schema, canonical identity and field map in `lastdb-app.json`, record-key order, marked alternate fields, list pages, cursor meaning, body/chunk records and native file pointers. Field-definition reuse does not share record values. |
 | Configuration | Keep `configVersion: 4`, `storageModel: multi-key-v1`, schema addresses/identities and field aliases readable. Keep `BRAIN_CONFIG` precedence, launcher-provided `LASTDB_APP_DATA`, and SDK socket selection through `LASTDB_SOCKET_PATH` or `LASTDB_HOME`. Do not silently replace another configuration or initialize a different node. |
-| Dependencies | The required app dependency map is `lastseek` `^0.5.0`. Brain runs the `lastseek` CLI, and LastSeek runs as itself with its own socket, grants and data folder. Bun 1.3.10 remains the minimum. `search` and `ask` still use bounded keyword-head fallback when the LastSeek index is not ready; `find` and explicit index operations report that they need it. |
+| Dependencies | The required app dependency map is `lastseek` `^0.6.0`. Brain runs the `lastseek` CLI, and LastSeek runs as itself with its own socket, grants and data folder. Bun 1.3.10 remains the minimum. `search` and `ask` still use bounded keyword-head fallback when the LastSeek index is not ready; `find` and explicit index operations report that they need it. |
 
 The contract includes supported argument aliases such as `-n`/`--limit`,
 `--expand`/`--llm`, the accepted `--no-llm` no-op, MCP `query`/`question`, and
@@ -125,4 +125,16 @@ API 65 (one schema id per definition). An SDK 2.0.0 client refuses an API 65
 node, and the registry listing carries the new schema definition ids. The
 required dependency becomes `lastseek` `^0.5.0`, the LastSeek release on the
 same SDK; LastSeek 0.4.0 and older cannot run on an API 65 node. Records,
+schemas, keys, configuration and CLI/MCP shapes are unchanged.
+
+Brain 4.0.0 moves to LastDB app API 3 (2026-12-12): `@lastdb/app-sdk` 3.0.0
+and `app_api_version: 3` in the manifest. A node binds one app API version and
+the registry files a listing under it, so this release runs only on a LastDB
+node that serves app API 3; a node on app API 2 keeps resolving Brain 3.1.0.
+The declared schemas no longer carry `owner_app_id`, which app API 3 refuses in
+a declaration: the node names each schema `brain/<Name>` from the app that
+declares it, as before. The required dependency becomes `lastseek` `^0.6.0`,
+the first LastSeek release on app API 3. `brain doctor` now asks
+`GET /v1/version` for its `node-api-version` line and reports a node that
+serves another app API version; no other command sends that request. Records,
 schemas, keys, configuration and CLI/MCP shapes are unchanged.

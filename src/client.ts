@@ -12,8 +12,9 @@ import { encodeFieldRequest, decodeFieldReply, isFieldDataRoute, type FieldAlias
 // every Error Registry row maps to an actionable message in one place.
 //
 // Record reads and writes go through the generated LastDB client (`read` and
-// `write`, app API version 2). The restricted app socket serves only those routes.
-// Schema declaration, identity, version, and consent are not called.
+// `write`, app API version 3). The restricted app socket serves only those routes.
+// Schema declaration, identity, and consent are not called. `GET /v1/version` is
+// asked only by `brain doctor`.
 
 import { cpus, homedir, loadavg } from "node:os";
 import { isAbsolute } from "node:path";
@@ -21,6 +22,7 @@ import { isAbsolute } from "node:path";
 import {
   AppApiError,
   ContractMismatchError,
+  NodeVersionError,
   resolveSocketPath,
   SplitCallError,
   TransportError,
@@ -32,7 +34,7 @@ import {
   type ReadRequest,
   type ReadResult,
   type Record as SdkRecord,
-  type VersionReply,
+  type AppVersionReply,
   type WriteItem,
   type WriteRequest,
   type WriteResult,
@@ -514,9 +516,10 @@ export type NodeClient = {
   // version on its node-reachable line; a failure here must NOT be treated as
   // the node being down (the auto-identity probe owns that verdict).
   health(): Promise<HealthResult>;
-  // GET /api/version (the SDK's `version()`). Brain does not call it on the
-  // app socket; the generated client checks the one version itself.
-  nodeVersion?(): Promise<VersionReply>;
+  // GET /v1/version (the SDK's `checkVersion()`): the node's one app API
+  // version, build, capabilities and extensions. A node that serves another app
+  // API version is a `version_mismatch` BrainError. Only `brain doctor` asks.
+  nodeVersion?(): Promise<AppVersionReply>;
   bootstrap(name: string): Promise<{ userHash: string }>;
   // App-identity consent handshake (app_identity v3.1). request-consent +
   // consent-status are the two app-driven steps; the owner grants out-of-band
@@ -918,8 +921,20 @@ export function newNodeClient(opts: {
     health() {
       return appRouteUnavailable("/api/health");
     },
-    nodeVersion() {
-      return appRouteUnavailable("/api/version");
+    async nodeVersion() {
+      try {
+        return await sdk.checkVersion();
+      } catch (err) {
+        if (err instanceof NodeVersionError) {
+          throw new BrainError({
+            code: "version_mismatch",
+            message: `This LastDB node (${err.build}) serves app API ${err.reported}. This brain needs app API ${err.expected}.`,
+            hint: "Run `lastdb app upgrade brain` to get the brain release for this LastDB, or update LastDB.",
+            cause: err,
+          });
+        }
+        throw mapSdkDataError(err, url, "GET", "/v1/version");
+      }
     },
     bootstrap() {
       return appRouteUnavailable("/api/setup/bootstrap");
@@ -1102,7 +1117,7 @@ export function newNodeClient(opts: {
       }
       let reply;
       try {
-        reply = await rawNodeRequest(method, path, sent, verbose);
+        reply = await rawNodeRequest(method, path, sent, verbose, appId);
       } catch (err) {
         if (err instanceof NodeSocketMissingError) throw connectionError(url, err);
         const timedOut = err instanceof Error ? SDK_TIMEOUT_RE.exec(err.message) : null;
@@ -1760,7 +1775,7 @@ function mapSdkDataError(
       code: "contract_mismatch",
       message: `LastDB ${method} ${path} is outside the LastDB API contract: ${err.message}.`,
       hint:
-        "The node and brain speak different LastDB API contracts (brain uses app API version 2). " +
+        "The node and brain speak different LastDB API contracts (brain uses app API version 3). " +
         "Upgrade LastDB or brain so both match. The node is up; do not restart it.",
       cause: err,
     });
@@ -1860,7 +1875,7 @@ const API_ERROR_RULES: ApiErrorRule[] = [
     build: (_status, error, path) => ({
       code: "version_mismatch",
       message: `Node rejected ${path}: ${error.message}.`,
-      hint: "Brain speaks LastDB app API version 2. Upgrade LastDB or brain so both speak the same version.",
+      hint: "Brain speaks LastDB app API version 3. Upgrade LastDB or brain so both speak the same version.",
       agentHint: "The LastDB node and brain speak different app API versions. Ask the owner to upgrade; do not rewrite the request.",
     }),
   },

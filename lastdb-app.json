@@ -1,7 +1,7 @@
 {
   "app_id": "brain",
-  "version": "3.1.0",
-  "app_api_version": 2,
+  "version": "4.0.0",
+  "app_api_version": 3,
   "skills": {
     "brain-find-knowledge": {
       "path": "skills/brain-find-knowledge/SKILL.md",
@@ -28,12 +28,11 @@
     "entrypoint": "src/cli.ts"
   },
   "dependencies": {
-    "lastseek": "^0.5.0"
+    "lastseek": "^0.6.0"
   },
   "schemas": [
     {
       "name": "Design",
-      "owner_app_id": "brain",
       "descriptive_name": "Design",
       "purpose_statement": "Design",
       "schema_type": "Hash",
@@ -106,7 +105,6 @@
     },
     {
       "name": "Task",
-      "owner_app_id": "brain",
       "descriptive_name": "Task",
       "purpose_statement": "Task",
       "schema_type": "Hash",
@@ -193,7 +191,6 @@
     },
     {
       "name": "Concept",
-      "owner_app_id": "brain",
       "descriptive_name": "Concept",
       "purpose_statement": "Reusable framework, pattern, or protocol recorded for cross-session reuse",
       "schema_type": "Hash",
@@ -266,7 +263,6 @@
     },
     {
       "name": "Preference",
-      "owner_app_id": "brain",
       "descriptive_name": "Preference",
       "purpose_statement": "User-stated directive applied across future decisions",
       "schema_type": "Hash",
@@ -339,7 +335,6 @@
     },
     {
       "name": "Reference",
-      "owner_app_id": "brain",
       "descriptive_name": "Reference",
       "purpose_statement": "Pointer to an external resource useful for future lookup",
       "schema_type": "Hash",
@@ -412,7 +407,6 @@
     },
     {
       "name": "Agent",
-      "owner_app_id": "brain",
       "descriptive_name": "Agent",
       "purpose_statement": "Persistent assistant identity with role and behavior conventions",
       "schema_type": "Hash",
@@ -485,7 +479,6 @@
     },
     {
       "name": "Project",
-      "owner_app_id": "brain",
       "descriptive_name": "Project",
       "purpose_statement": "Active in-flight feature work tracked over its lifecycle",
       "schema_type": "Hash",
@@ -558,7 +551,6 @@
     },
     {
       "name": "Spike",
-      "owner_app_id": "brain",
       "descriptive_name": "Spike",
       "purpose_statement": "Time-boxed investigation or exploration with a defined conclusion",
       "schema_type": "Hash",
@@ -631,7 +623,6 @@
     },
     {
       "name": "Sop",
-      "owner_app_id": "brain",
       "descriptive_name": "Sop",
       "purpose_statement": "Standard operating procedure: a repeatable step-by-step process an agent follows to perform a recurring task",
       "schema_type": "Hash",
@@ -704,7 +695,6 @@
     },
     {
       "name": "Decision",
-      "owner_app_id": "brain",
       "descriptive_name": "Decision",
       "purpose_statement": "A call a human made — the choice, its rationale, and outcome — kept as an auditable trail",
       "schema_type": "Hash",
@@ -793,7 +783,6 @@
     },
     {
       "name": "TagIndex",
-      "owner_app_id": "brain",
       "descriptive_name": "TagIndex",
       "purpose_statement": "Inverted index mapping a tag to the records that carry it, maintained by fbrain to make tag-filtered reads scale with tag cardinality instead of corpus size",
       "schema_type": "Hash",
@@ -857,7 +846,6 @@
     },
     {
       "name": "TagMembership",
-      "owner_app_id": "brain",
       "descriptive_name": "TagMembership_hashrange_v1",
       "purpose_statement": "Per-member rows of the fbrain tag and backlink membership layout: one row names one record that carries one tag or links to one target, so adding or removing a member is a single small write and a read is a keyed partition read",
       "schema_type": "HashRange",
@@ -912,7 +900,6 @@
     },
     {
       "name": "BrainAdminSnapshot",
-      "owner_app_id": "brain",
       "descriptive_name": "BrainAdminSnapshot",
       "purpose_statement": "Privacy-safe fbrain admin dashboard rollup for delivery as a LastDB slice; stores counts and short summaries only, never full brain bodies or secrets",
       "schema_type": "Hash",
@@ -964,7 +951,6 @@
     },
     {
       "name": "BrainAttachmentIndex",
-      "owner_app_id": "brain",
       "descriptive_name": "BrainAttachmentIndex",
       "purpose_statement": "Per-record list of file attachments on an fbrain knowledge record; filename metadata is searchable, attachment content is not",
       "schema_type": "Hash",
@@ -1043,7 +1029,6 @@
     },
     {
       "name": "BrainAttachmentBlob",
-      "owner_app_id": "brain",
       "descriptive_name": "BrainAttachmentBlob",
       "purpose_statement": "Content-addressed file bytes backing fbrain attachments; binary payload intentionally excluded from all search indexes",
       "schema_type": "Hash",
@@ -1105,7 +1090,6 @@
     },
     {
       "name": "BrainAttachmentFile",
-      "owner_app_id": "brain",
       "descriptive_name": "BrainAttachmentFile",
       "purpose_statement": "Content-addressed record backing an fbrain attachment; the bytes are the record's own LastDB file, never a field value",
       "schema_type": "Hash",
@@ -1160,7 +1144,6 @@
     },
     {
       "name": "BrainBodyFile",
-      "owner_app_id": "brain",
       "descriptive_name": "BrainBodyFile",
       "purpose_statement": "Sidecar whose LastDB file holds the full long text of one fbrain record field (body, papercut evidence); the record keeps only a bounded head and a marker line",
       "schema_type": "Hash",
@@ -1247,7 +1230,6 @@
     },
     {
       "name": "BrainBodyChunk",
-      "owner_app_id": "brain",
       "descriptive_name": "BrainBodyChunk",
       "purpose_statement": "One part of the full long text of one fbrain record field (body); the parts under one body file key, in position order, join to the full text, and the record keeps only a bounded head and a marker line",
       "schema_type": "HashRange",
@@ -1310,7 +1292,6 @@
     },
     {
       "name": "BrainListPage",
-      "owner_app_id": "brain",
       "descriptive_name": "BrainListPage",
       "purpose_statement": "One thin list page for brain list, addressed by a list hash and a page id, holding card ids and a short title and no body",
       "schema_type": "HashRange",
@@ -1357,7 +1338,6 @@
     },
     {
       "name": "BrainListLocator",
-      "owner_app_id": "brain",
       "descriptive_name": "BrainListLocator",
       "purpose_statement": "One locator that names the single list page holding one brain card, so a put rewrites that page without walking the chain",
       "schema_type": "HashRange",
@@ -1405,7 +1385,6 @@
     {
       "name": "BrainCompactListLocator_v1",
       "descriptive_name": "BrainCompactListLocator_v1",
-      "owner_app_id": "brain",
       "purpose_statement": "One exact compact list-locator value addressed by the digest of its list and card identity; no ordered range",
       "schema_type": "Hash",
       "fields": [
@@ -1434,7 +1413,6 @@
     },
     {
       "name": "BrainTypeDirectory",
-      "owner_app_id": "brain",
       "descriptive_name": "BrainTypeDirectory",
       "purpose_statement": "One directory record per slug that lists which brain record types use that slug",
       "schema_type": "HashRange",
@@ -1481,7 +1459,6 @@
     },
     {
       "name": "BrainListCount",
-      "owner_app_id": "brain",
       "descriptive_name": "BrainListCount",
       "purpose_statement": "One decimal counter for the whole brain list or for one record type, not for a status, a tag, or a time window",
       "schema_type": "Hash",
@@ -1519,7 +1496,6 @@
     },
     {
       "name": "BrainEdgeSet",
-      "owner_app_id": "brain",
       "descriptive_name": "BrainEdgeSet",
       "purpose_statement": "One capped set of graph-edge ids for a brain record, so a neighbor read does not range-read the out edge schema",
       "schema_type": "HashRange",
@@ -1566,7 +1542,6 @@
     },
     {
       "name": "BrainTokenSet",
-      "owner_app_id": "brain",
       "descriptive_name": "BrainTokenSet",
       "purpose_statement": "One capped token list for a brain record. An absent record reads as an empty token list. Keyword pages are a later write",
       "schema_type": "HashRange",
@@ -1613,7 +1588,6 @@
     },
     {
       "name": "BrainBackfillCursor",
-      "owner_app_id": "brain",
       "descriptive_name": "BrainBackfillCursor",
       "purpose_statement": "One cursor for a named-slug list backfill. The record stores the last source slug and the count added for that slug",
       "schema_type": "HashRange",
