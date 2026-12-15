@@ -78,7 +78,11 @@ PY
 
 on_exit() {
   local status=$?
-  upload_captures || true
+  if [[ $status -eq 0 ]]; then
+    upload_captures
+  else
+    upload_captures || true
+  fi
   if [[ $status -ne 0 && "$cleanup_done" -eq 0 ]]; then
     node_cleanup || true
   fi
