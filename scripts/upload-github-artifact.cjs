@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-const artifact = require("@actions/artifact");
+const { DefaultArtifactClient } = require("@actions/artifact");
 const { existsSync, readdirSync, statSync } = require("node:fs");
 const { join, relative, resolve } = require("node:path");
 
@@ -39,7 +39,7 @@ async function main() {
     process.exit(1);
   }
   const commonRoot = resolve(".");
-  const client = artifact.create();
+  const client = new DefaultArtifactClient();
   const response = await client.uploadArtifact(
     name,
     files.map((file) => relative(commonRoot, file)),

@@ -245,8 +245,8 @@ def summarize(args, runs):
     daemon = daemons["after"]
     lines = [f"## Brain {args.mode} comparison: {args.records:,} records", "",
              f"Before app: `{args.app_baseline_revision}`. After app: `{args.app_revision}`.",
-             f"Before daemon: LastDB stable `{args.before_tag}` (`{args.before_revision}`). "
-             f"After daemon: LastDB stable `{args.lastdb_tag}` (`{args.revision}`).",
+             f"Before daemon: LastDB nightly `{args.before_tag}` (`{args.before_revision}`). "
+             f"After daemon: LastDB nightly `{args.lastdb_tag}` (`{args.revision}`).",
              "The comparison measures the app change only.",
              f"Observed daemon: API `{daemon['api_version']}`, home format `{daemon['home_format']}`.",
              "Each app creates its own generated home on a fresh daemon. No home is converted in place.",

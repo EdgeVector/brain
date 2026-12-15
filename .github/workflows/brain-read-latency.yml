@@ -1,7 +1,6 @@
 name: Brain read latency
-# Both arms run the newest stable LastDB release. Stable is still 0.23.x and rejects
-# app API 5, so a failure here does not gate the app. This measurement has no nightly leg.
-# Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release.
+# Both arms run the newest signed DEV nightly. Brain is app API 5; Homebrew stable is
+# still 0.23.x and cannot serve /app/* routes, so stable is not a valid harness here.
 on:
   pull_request:
     paths:
@@ -28,8 +27,6 @@ env:
 jobs:
   build:
     # LastDB releases only the Apple silicon build (EdgeVector/lastdb #1985).
-    # Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release.
-    continue-on-error: true
     runs-on: macos-15
     timeout-minutes: 30
     outputs:
@@ -50,11 +47,12 @@ jobs:
       - run: bash scripts/bun-install-frozen.sh
       - run: bun run typecheck
       - run: node --check scripts/brain_latency.mjs
-      - name: Fetch and verify the newest stable LastDB
+      - name: Fetch and verify the newest LastDB nightly
         id: lastdb
         uses: EdgeVector/.github/lastdb-node@8f54c28453e3ae2297e7ede874a168ef0c3d68cc
         with:
-          channel: stable
+          channel: nightly
+          manifest: lastdb-app.json
           start: "false"
       - name: Name the one daemon for both arms
         id: daemon
@@ -109,8 +107,6 @@ jobs:
     name: ${{ matrix.mode }}-latency-${{ matrix.records }}
     needs: [build]
     # LastDB releases only the Apple silicon build (EdgeVector/lastdb #1985).
-    # Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release.
-    continue-on-error: true
     runs-on: macos-15
     timeout-minutes: 360
     strategy:
@@ -199,16 +195,14 @@ jobs:
   benchmark-complete:
     if: ${{ always() }}
     needs: [build, measure]
-    # Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release.
-    continue-on-error: true
     runs-on: ubuntu-24.04
     steps:
-      - name: Report the stable measurement lane
+      - name: Require latency build and measurements
         env:
           BUILD: ${{ needs.build.result }}
           MEASUREMENTS: ${{ needs.measure.result }}
         run: |
+          set -euo pipefail
           echo "build=$BUILD measure=$MEASUREMENTS"
-          if [ "$BUILD" != success ] || [ "$MEASUREMENTS" != success ]; then
-            echo "::warning title=LastDB stable::Brain does not pass on the newest LastDB stable. Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release."
-          fi
+          test "$BUILD" = success
+          test "$MEASUREMENTS" = success
