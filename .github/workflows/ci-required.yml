@@ -57,9 +57,9 @@ jobs:
       # always gives the node a session relay, and a node with a relay captures every write for sync, which would
       # change what the benchmark measures. Outside a dev session no `lastdb` command or SDK call flushes the store
       # or places an app's schemas from a checkout. Make it an error once LastDB has those.
-      - uses: EdgeVector/.github/app-ci-rules@e22b2966208e1fda42e1cee1a8c5ddff53d5bb6b
+      - uses: EdgeVector/.github/app-ci-rules@440967457cc0ec8ea80afa85dd1741f3caa63746
       - name: Check that CI points down the layers
-        uses: EdgeVector/.github/repo-layer-check@e22b2966208e1fda42e1cee1a8c5ddff53d5bb6b
+        uses: EdgeVector/.github/repo-layer-check@440967457cc0ec8ea80afa85dd1741f3caa63746
         with:
           fail-on-findings: "true"
 
