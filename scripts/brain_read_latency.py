@@ -94,8 +94,8 @@ def lastdb(args, node, *arguments):
 
 def finish_setup(args, node, output):
     """Reclaim setup garbage once, outside the measured requests."""
-    # No `lastdb` command or SDK call flushes; the benchmark helper posts when a body is present.
-    flushed, _, _ = node.call("/api/db/flush", {})
+    # POST /api/db/flush takes no body; method="POST" avoids treating {} as a request payload.
+    flushed, _, _ = node.call("/api/db/flush", method="POST")
     if flushed["durable"] is not True:
         raise RuntimeError("The app setup lacks a durable flush")
     save(output / "setup-cleanup.json", cleanup.request_and_wait(lambda *arguments: lastdb(args, node, *arguments)))
