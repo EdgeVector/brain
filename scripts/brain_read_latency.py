@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CI-only normal-app latency: the earlier app and this app, each on its own fresh home.
 
-Both arms run the same daemon: the newest stable LastDB release. The comparison measures the app change only.
+Both arms run the same daemon: the newest LastDB nightly (app API 5 needs /app/*). The comparison measures the app change only.
 """
 import argparse
 import json
@@ -306,6 +306,25 @@ def summarize(args, runs):
         output.write(summary)
 
 
+def validate_lastdb_release(tag: str, version: str, revision: str) -> None:
+    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) and tag == "v" + version:
+        return
+    m_tag = re.fullmatch(r"nightly-(?P<date>[0-9]{8})-(?P<short>[0-9a-f]{8,40})$", tag)
+    m_ver = re.fullmatch(
+        r"[0-9]+\.[0-9]+\.[0-9]+-nightly\.(?P<date>[0-9]{8})\.g(?P<short>[0-9a-f]{8,40})$",
+        version,
+    )
+    if (
+        m_tag
+        and m_ver
+        and m_tag.group("date") == m_ver.group("date")
+        and m_tag.group("short") == m_ver.group("short")
+        and revision.startswith(m_tag.group("short"))
+    ):
+        return
+    raise ValueError("lastdb tag, version, and revision must name the same stable or nightly release")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("read", "operations"), required=True)
@@ -330,9 +349,14 @@ def main():
     for value in (args.revision, args.before_revision, args.app_revision, args.app_baseline_revision):
         if not re.fullmatch(r"[0-9a-f]{40}", value):
             parser.error("Every source identity must be a full revision")
-    for tag, release in ((args.before_tag, args.before_version), (args.lastdb_tag, args.lastdb_version)):
-        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", release) or tag != "v" + release:
-            parser.error("Each lastdb tag must name the stable release of its version")
+    for tag, release, revision in (
+        (args.before_tag, args.before_version, args.before_revision),
+        (args.lastdb_tag, args.lastdb_version, args.revision),
+    ):
+        try:
+            validate_lastdb_release(tag, release, revision)
+        except ValueError as error:
+            parser.error(str(error))
     for root, revision in ((args.baseline, args.app_baseline_revision), (args.candidate, args.app_revision),
                            (args.lastdb_source, args.revision)):
         observed = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
