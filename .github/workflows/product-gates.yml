@@ -12,7 +12,7 @@ permissions:
 jobs:
   lastdb-gates:
     name: LastDB product gates
-    uses: EdgeVector/.github/.github/workflows/app-lastdb-gates.yml@440967457cc0ec8ea80afa85dd1741f3caa63746
+    uses: EdgeVector/.github/.github/workflows/app-lastdb-gates.yml@8f54c28453e3ae2297e7ede874a168ef0c3d68cc
     with:
       setup-command: bash scripts/ci-node-proof-setup.sh
       command: bash scripts/ci-node-proof.sh
