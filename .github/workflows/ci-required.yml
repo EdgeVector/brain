@@ -2,14 +2,9 @@ name: ci-required
 
 # Gate of record for EdgeVector/brain is GitHub (2026-09-30).
 # `check` runs scripts/ci.sh (shell syntax, frozen install, typecheck). CI runs
-# no tests; the tests were deleted on 2026-10-09. `node-proof` runs the app on a
-# real node started by `lastdb dev`, with the published SDK from the candidate lockfile.
-# Which LastDB: nightly is the gate while stable is still 0.23.x and rejects app API 5.
-# A stable failure does not fail `ci-required`. Re-require stable after a stable
-# LastDB with app API 5 ships. This app does not build LastDB and has no scheduled
-# run for LastDB changes.
-# The final job `ci-required` is the
-# protected status name. Keep the job name verbatim.
+# no tests; the tests were deleted on 2026-10-09. LastDB product gates call the
+# shared app-lastdb-gates workflow (nightly required; Homebrew stable waiting).
+# The final job `ci-required` is the protected status name. Keep the job name verbatim.
 
 on:
   pull_request:
@@ -43,261 +38,12 @@ jobs:
       - name: ci.sh (syntax, install, typecheck)
         run: bash scripts/ci.sh
 
-  node-proof:
-    name: node-proof on LastDB ${{ matrix.lastdb }}
-    strategy:
-      fail-fast: false
-      matrix:
-        lastdb: [stable, nightly]
-    # Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release.
-    continue-on-error: ${{ matrix.lastdb == 'stable' }}
-    # LastDB ships only an Apple silicon build, so the node runs on macos-15.
-    runs-on: macos-15
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.3.10"
-      # Fetch and verify the newest release of the channel and put `lastdb` on PATH. The node comes from `lastdb dev up`.
-      - name: Fetch and verify the newest LastDB ${{ matrix.lastdb }}
-        id: lastdb
-        uses: EdgeVector/.github/lastdb-node@a8f003dbf8c78e56dfa5801ea0435be74965c5dc
-        with:
-          channel: ${{ matrix.lastdb }}
-          start: "false"
-      - name: Select the one generated Brain configuration
-        id: operation_root
-        run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / "brain-operation"
-          root.mkdir(mode=0o700)
-          info = root.stat()
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write(f"device={info.st_dev}\ninode={info.st_ino}\n")
-          with open(os.environ["GITHUB_ENV"], "a") as env:
-              env.write(f"BRAIN_OPERATION_ROOT={root}\nLASTSEEK_BIN={root}/absent-lastseek\n")
-          PY
-      - name: Start a node with lastdb dev
-        run: lastdb dev up --json
-      - name: Retain exact previous and candidate app sources
-        env:
-          LASTDB_CHANNEL: ${{ matrix.lastdb }}
-          LASTDB_VERSION: ${{ steps.lastdb.outputs.version }}
-          LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
-        run: |
-          set -euo pipefail
-          # Use the first API 5 Brain source for the same-node reinstall and reopen.
-          # A node refuses an API 3 app before it can write its first record.
-          previous=cf35e41b8c3efa0d666e97d7f0655eb558370db3
-          git init --quiet "$BRAIN_OPERATION_ROOT/previous-source"
-          git -C "$BRAIN_OPERATION_ROOT/previous-source" remote add origin https://github.com/EdgeVector/brain.git
-          git -C "$BRAIN_OPERATION_ROOT/previous-source" fetch --quiet --depth 1 origin "$previous"
-          git -C "$BRAIN_OPERATION_ROOT/previous-source" checkout --quiet --detach FETCH_HEAD
-          git clone --quiet --no-hardlinks "$PWD" "$BRAIN_OPERATION_ROOT/registry-source"
-          test "$(git -C "$BRAIN_OPERATION_ROOT/previous-source" rev-parse HEAD)" = "$previous"
-          test "$(git -C "$BRAIN_OPERATION_ROOT/registry-source" rev-parse HEAD)" = "$(git rev-parse HEAD)"
-          printf 'Brain node-proof on LastDB %s `%s` (`%s`).\nPrevious source: %s\nCandidate source: %s\n' \
-            "$LASTDB_CHANNEL" "$LASTDB_VERSION" "$LASTDB_REVISION" \
-            "$previous" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
-      - name: Install the previous app on the generated node
-        run: lastdb dev install owner "$BRAIN_OPERATION_ROOT/previous-source"
-      - name: Registry install steps in a clean checkout (prepare, then probe)
-        # The registry builds the app from a clean source tree: it runs install.prepare, then install.probe.
-        # This runs the same steps from the manifest, as written, with the installer's environment.
-        # It runs before any other bun install, so bun's cache is cold.
-        run: |
-          lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh prepare "$BRAIN_OPERATION_ROOT/registry-source"
-          lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh prepare "$BRAIN_OPERATION_ROOT/previous-source"
-          lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh probe "$BRAIN_OPERATION_ROOT/previous-source"
-      - name: Write records and capture CLI and MCP with the previous source
-        run: |
-          lastdb dev exec --as-app brain owner -- env LASTSEEK_BIN="$LASTSEEK_BIN" \
-            bun "$BRAIN_OPERATION_ROOT/registry-source/scripts/capture-on-node.mjs" previous "$BRAIN_OPERATION_ROOT/previous-source"
-      - name: Activate the candidate and run its actual install probe
-        run: |
-          lastdb dev install owner "$BRAIN_OPERATION_ROOT/registry-source"
-          lastdb dev exec --as-app brain owner -- bash scripts/run-manifest-steps.sh probe "$BRAIN_OPERATION_ROOT/registry-source"
-      - name: Capture preserved data, updates, pages, search and MCP with the candidate
-        run: |
-          lastdb dev exec --as-app brain owner -- env LASTSEEK_BIN="$LASTSEEK_BIN" \
-            bun "$BRAIN_OPERATION_ROOT/registry-source/scripts/capture-on-node.mjs" candidate "$BRAIN_OPERATION_ROOT/registry-source"
-      - name: Reopen the same generated session
-        run: |
-          lastdb dev down
-          lastdb dev up --json
-      - name: Capture preserved candidate data after reopening
-        run: |
-          lastdb dev exec --as-app brain owner -- env LASTSEEK_BIN="$LASTSEEK_BIN" \
-            bun "$BRAIN_OPERATION_ROOT/registry-source/scripts/capture-on-node.mjs" reopened "$BRAIN_OPERATION_ROOT/registry-source"
-      - name: Install the signed LastSeek dependency in an owned generated home
-        id: semantic_install
-        run: |
-          python3 - <<'PY'
-          import hashlib, json, os, shutil, signal, subprocess
-          from pathlib import Path
-          root = Path(os.environ["BRAIN_OPERATION_ROOT"]).resolve(strict=True)
-          home = root / "registry-home"
-          home.mkdir(mode=0o700)
-          launchers = home / ".local/bin"
-          launchers.mkdir(parents=True, mode=0o700)
-          cli = shutil.which("lastdb")
-          if cli is None:
-              raise RuntimeError("The verified native LastDB CLI is missing")
-          (launchers / "lastdb").symlink_to(Path(cli).resolve(strict=True))
-          for name in (".cargo", ".rustup"):
-              original = Path(os.environ["HOME"]) / name
-              if original.is_dir():
-                  (home / name).symlink_to(original)
-          environment = {key: value for key, value in os.environ.items()
-                         if not key.startswith(("GH_TOKEN", "GITHUB_TOKEN", "OBS_", "SENTRY_", "OTEL_"))}
-          overrides = [f"HOME={home}", f"LASTDB_APPS_ROOT={home}/.local/share/lastdb-apps",
-                       f"PATH={launchers}:{os.environ['PATH']}", "LAST_STACK_APPS_OFF=1"]
-          cleanup = root / "captures/semantic-install-cleanup.json"
-          groups_absent = True
-          def run(*arguments, timeout=900):
-              global groups_absent
-              cleanup.write_text(json.dumps({"groups_absent": False}) + "\n")
-              command = [cli, "dev", "exec", "owner", "--", "env", *overrides, cli, *arguments]
-              child = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE,
-                                       stderr=subprocess.PIPE, text=True, start_new_session=True)
-              try:
-                  output, diagnostic = child.communicate(timeout=timeout)
-              except subprocess.TimeoutExpired:
-                  os.killpg(child.pid, signal.SIGTERM)
-                  try:
-                      child.communicate(timeout=20)
-                  except subprocess.TimeoutExpired:
-                      os.killpg(child.pid, signal.SIGKILL)
-                      child.communicate(timeout=20)
-                  raise RuntimeError("The owned native installation command timed out") from None
-              finally:
-                  try:
-                      os.killpg(child.pid, 0)
-                  except ProcessLookupError:
-                      pass
-                  else:
-                      groups_absent = False
-                  cleanup.write_text(json.dumps({"groups_absent": groups_absent}) + "\n")
-              if not groups_absent:
-                  raise RuntimeError("An installation process group remains; preserve owned roots")
-              if child.returncode:
-                  label = "-".join(arguments[:3])
-                  (root / f"captures/{label}-failure.json").write_text(json.dumps({
-                      "operation": label, "exit_code": child.returncode,
-                      "diagnostic_sha256": hashlib.sha256(diagnostic.encode()).hexdigest(),
-                      "diagnostic_bytes": len(diagnostic.encode())}) + "\n")
-                  raise RuntimeError(f"Native signed dependency operation {label} failed ({child.returncode})")
-              return json.loads(output)
-          catalog = run("app", "list", "lastseek", "--catalog-entry", "--env", "prod", "--channel", "next", "--json")
-          run("app", "install", "lastseek", "--env", "prod", "--channel", "next", "--accept-install", "--json")
-          receipt = json.loads((home / ".local/share/lastdb-apps/lastseek/current/lastdb-app-install.json").read_text())
-          if receipt.get("sha") != catalog.get("sha") or receipt.get("version") != catalog.get("app_version"):
-              raise RuntimeError("The signed catalog changed or installed receipt differs; qualify again")
-          facts = {key: catalog.get(key) for key in ("app_id", "app_version", "sha", "api_version",
-                   "publisher_account", "publisher_key", "lastdb_build", "access", "dependencies")}
-          facts.update(installed_source=receipt["sha"], installed_version=receipt["version"],
-                       launcher=str(launchers / "lastseek"), scope="native signed PROD next install on generated owner")
-          binary = home / ".local/share/lastdb-apps/lastseek/current/source/dist/lastseek"
-          facts["installed_binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
-          (root / "captures/lastseek-install.json").write_text(json.dumps(facts, indent=2) + "\n")
-          with open(os.environ["GITHUB_ENV"], "a") as output:
-              output.write(f"BRAIN_SEMANTIC_HOME={home}\n")
-          PY
-      - name: Capture Brain semantic operations through the registered LastSeek launcher
-        run: |
-          python3 - <<'PY'
-          import json, os, subprocess, sys
-          from pathlib import Path
-          root = Path(os.environ["BRAIN_OPERATION_ROOT"]).resolve(strict=True)
-          home = Path(os.environ["BRAIN_SEMANTIC_HOME"]).resolve(strict=True)
-          installed = (home / ".local/share/lastdb-apps/lastseek/current/source").resolve(strict=True)
-          # Reuse LastSeek's actual Darwin log/executable/UID/start-time ownership operator.
-          sys.path.insert(0, str(installed / "scripts"))
-          from capture_children import BuilderCleanup
-          output = root / "captures/semantic-builders"
-          output.mkdir(mode=0o700)
-          builders = BuilderCleanup(output)
-          builders.register(home / ".lastseek/apps/brain/index.log", installed / "dist/lastseek")
-          builders.observe()
-          command = ["lastdb", "dev", "exec", "--as-app", "brain", "owner", "--", "env",
-                     f"HOME={home}", f"LASTDB_APPS_ROOT={home}/.local/share/lastdb-apps",
-                     f"PATH={home}/.local/bin:{os.environ['PATH']}",
-                     f"LASTSEEK_BIN={home}/.local/bin/lastseek", "bun",
-                     str(root / "registry-source/scripts/capture-on-node.mjs"), "semantic",
-                     str(root / "registry-source")]
-          try:
-              result = subprocess.run(command, check=False)
-          finally:
-              builders.cleanup()
-          if result.returncode:
-              raise RuntimeError("The real Brain semantic capture failed; inspect its curated artifact")
-          PY
-      - name: Stop the node and delete its session
-        id: node_cleanup
-        if: always()
-        run: |
-          if [ -d "$BRAIN_OPERATION_ROOT/registry-home" ]; then
-            if ! python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-          root = Path(os.environ["BRAIN_OPERATION_ROOT"]) / "captures"
-          for name in ("semantic-install-cleanup.json", "semantic-cleanup.json"):
-              path = root / name
-              if not path.is_file() or json.loads(path.read_text()).get("groups_absent") is not True:
-                  raise RuntimeError("Semantic process cleanup is unverified; preserve the owned session and roots")
-          builder = root / "semantic-builders/builder-cleanup.json"
-          if not builder.is_file() or json.loads(builder.read_text()).get("result") != "verified_owned_builder_absence":
-              raise RuntimeError("Detached builder absence is unverified; preserve the owned session and roots")
-          PY
-            then
-              lastdb dev down
-              echo 'Semantic ownership is unverified; node stopped and owned data retained.' >> "$GITHUB_STEP_SUMMARY"
-              exit 1
-            fi
-          fi
-          lastdb dev down --delete
-          echo 'Owned generated LastDB session stopped and deleted.' >> "$GITHUB_STEP_SUMMARY"
-      - name: Retain manual release-review captures
-        id: capture
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: brain-release-capture-${{ matrix.lastdb }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/brain-operation/captures/
-          if-no-files-found: error
-          retention-days: 7
-      - name: Remove owned temporary app sources and capture work
-        if: ${{ always() && steps.operation_root.outcome == 'success' && steps.node_cleanup.outcome == 'success' && steps.capture.outcome == 'success' }}
-        env:
-          OWNED_DEVICE: ${{ steps.operation_root.outputs.device }}
-          OWNED_INODE: ${{ steps.operation_root.outputs.inode }}
-        run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          import shutil
-          root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / "brain-operation"
-          info = root.stat()
-          if (root.is_symlink() or root.resolve() != root or info.st_uid != os.getuid()
-                  or info.st_dev != int(os.environ["OWNED_DEVICE"])
-                  or info.st_ino != int(os.environ["OWNED_INODE"])):
-              raise RuntimeError("The owned temporary root was replaced; retaining it")
-          shutil.rmtree(root)
-          if os.path.lexists(root):
-              raise RuntimeError("The owned temporary root remains")
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-              summary.write("Owned temporary source, configuration and capture paths removed after upload.\n")
-          PY
-      - name: Warn when the stable release breaks this app
-        if: ${{ failure() && matrix.lastdb == 'stable' }}
-        shell: bash
-        run: |
-          echo "::warning title=LastDB stable::Brain does not pass on the newest LastDB stable. Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release."
+  product-gates:
+    name: LastDB product gates
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/product-gates.yml
 
   app-ci-rules:
     name: app-ci-rules
@@ -311,23 +57,26 @@ jobs:
       # always gives the node a session relay, and a node with a relay captures every write for sync, which would
       # change what the benchmark measures. Outside a dev session no `lastdb` command or SDK call flushes the store
       # or places an app's schemas from a checkout. Make it an error once LastDB has those.
-      - uses: EdgeVector/.github/app-ci-rules@a8f003dbf8c78e56dfa5801ea0435be74965c5dc
+      - uses: EdgeVector/.github/app-ci-rules@e22b2966208e1fda42e1cee1a8c5ddff53d5bb6b
       - name: Check that CI points down the layers
-        uses: EdgeVector/.github/repo-layer-check@a8f003dbf8c78e56dfa5801ea0435be74965c5dc
+        uses: EdgeVector/.github/repo-layer-check@e22b2966208e1fda42e1cee1a8c5ddff53d5bb6b
         with:
           fail-on-findings: "true"
 
   ci-required:
     name: ci-required
     if: ${{ always() }}
-    needs: [check, node-proof, app-ci-rules]
+    needs: [check, product-gates, app-ci-rules]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every needed job to succeed
         env:
           CHECK_RESULT: ${{ needs.check.result }}
-          NODE_RESULT: ${{ needs.node-proof.result }}
+          GATES_RESULT: ${{ needs.product-gates.result }}
           RULES_RESULT: ${{ needs.app-ci-rules.result }}
         run: |
-          echo "check=$CHECK_RESULT node-proof=$NODE_RESULT app-ci-rules=$RULES_RESULT"
-          test "$CHECK_RESULT" = success && test "$NODE_RESULT" = success && test "$RULES_RESULT" = success
+          set -euo pipefail
+          echo "check=$CHECK_RESULT product-gates=$GATES_RESULT app-ci-rules=$RULES_RESULT"
+          test "$CHECK_RESULT" = success
+          test "$GATES_RESULT" = success
+          test "$RULES_RESULT" = success

@@ -1,0 +1,21 @@
+name: Brain product gates
+
+# Thin caller of shared LastDB dual gates (Tom, 2026-12-15).
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  lastdb-gates:
+    name: LastDB product gates
+    uses: EdgeVector/.github/.github/workflows/app-lastdb-gates.yml@e22b2966208e1fda42e1cee1a8c5ddff53d5bb6b
+    with:
+      setup-command: bash scripts/ci-node-proof-setup.sh
+      command: bash scripts/ci-node-proof.sh
+      bun-version: "1.3.10"
+      timeout-minutes: 25
+      required-job-name: brain-lastdb-gates-required
