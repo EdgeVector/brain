@@ -7,7 +7,26 @@ cd "$(dirname "$0")/.."
 test -n "${BRAIN_OPERATION_ROOT:-}"
 test -n "${LASTDB_CHANNEL:-}"
 
+capture_name="brain-release-capture-${LASTDB_CHANNEL}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+upload_done=0
+cleanup_done=0
+
+upload_captures() {
+  if [[ "$upload_done" -eq 1 ]]; then
+    return 0
+  fi
+  if [[ ! -d "$BRAIN_OPERATION_ROOT/captures" ]]; then
+    return 0
+  fi
+  upload_done=1
+  bash scripts/upload-github-artifact.sh "$capture_name" "$BRAIN_OPERATION_ROOT/captures"
+}
+
 node_cleanup() {
+  if [[ "$cleanup_done" -eq 1 ]]; then
+    return 0
+  fi
+  cleanup_done=1
   if [[ -d "${BRAIN_OPERATION_ROOT}/registry-home" ]]; then
     if ! python3 - <<'PY'
 import json
@@ -33,10 +52,7 @@ PY
   echo 'Owned generated LastDB session stopped and deleted.' >>"$GITHUB_STEP_SUMMARY"
 }
 
-upload_and_remove_owned_root() {
-  test -d "$BRAIN_OPERATION_ROOT/captures"
-  capture_name="brain-release-capture-${LASTDB_CHANNEL}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-  gh artifact upload "$capture_name" "$BRAIN_OPERATION_ROOT/captures/" --clobber
+remove_owned_root() {
   python3 - <<'PY'
 import os
 import shutil
@@ -60,7 +76,16 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
 PY
 }
 
-trap 'node_cleanup || true' EXIT
+on_exit() {
+  local status=$?
+  upload_captures || true
+  if [[ $status -ne 0 && "$cleanup_done" -eq 0 ]]; then
+    node_cleanup || true
+  fi
+  return "$status"
+}
+
+trap on_exit EXIT
 
 lastdb dev up --json
 
@@ -92,8 +117,10 @@ lastdb dev exec --as-app brain owner -- env LASTSEEK_BIN="$LASTSEEK_BIN" \
   bun "$BRAIN_OPERATION_ROOT/registry-source/scripts/capture-on-node.mjs" reopened "$BRAIN_OPERATION_ROOT/registry-source"
 
 python3 scripts/ci-node-proof-semantic-install.py
+export BRAIN_SEMANTIC_HOME="$(cat "$BRAIN_OPERATION_ROOT/semantic-home.path")"
 python3 scripts/ci-node-proof-semantic-capture.py
 
 node_cleanup
+upload_captures
 trap - EXIT
-upload_and_remove_owned_root
+remove_owned_root

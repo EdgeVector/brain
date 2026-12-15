@@ -115,5 +115,4 @@ facts.update(
 binary = home / ".local/share/lastdb-apps/lastseek/current/source/dist/lastseek"
 facts["installed_binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
 (root / "captures/lastseek-install.json").write_text(json.dumps(facts, indent=2) + "\n")
-with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
-    output.write(f"BRAIN_SEMANTIC_HOME={home}\n")
+(root / "semantic-home.path").write_text(f"{home}\n")
