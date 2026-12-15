@@ -3,7 +3,7 @@
 
 const { DefaultArtifactClient } = require("@actions/artifact");
 const { existsSync, readdirSync, statSync } = require("node:fs");
-const { dirname, join, relative, resolve, sep } = require("node:path");
+const { dirname, join, resolve, sep } = require("node:path");
 
 function collectFiles(root) {
   const abs = resolve(root);
@@ -51,19 +51,16 @@ async function main() {
     console.error("usage: upload-github-artifact.cjs NAME PATH...");
     process.exit(2);
   }
-  const files = roots.flatMap((root) => collectFiles(root));
+  // Absolute paths: @actions/artifact lstatSyncs each file as given (cwd if relative).
+  const files = roots.flatMap((root) => collectFiles(root)).map((file) => resolve(file));
   if (files.length === 0) {
     console.error("no files to upload");
     process.exit(1);
   }
-  // Captures live under RUNNER_TEMP, not the checkout; root must parent every file.
+  // Captures live under RUNNER_TEMP; rootDirectory must parent every absolute path.
   const commonRoot = commonRootFor(files);
   const client = new DefaultArtifactClient();
-  const response = await client.uploadArtifact(
-    name,
-    files.map((file) => relative(commonRoot, file)),
-    commonRoot,
-  );
+  const response = await client.uploadArtifact(name, files, commonRoot);
   if (!response.ok) {
     console.error(`artifact upload failed: ${response.errorMessage ?? "unknown"}`);
     process.exit(1);
