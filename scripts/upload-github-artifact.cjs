@@ -26,23 +26,20 @@ function collectFiles(root) {
   return files;
 }
 
-function underRoot(file, root) {
-  const abs = resolve(file);
-  const base = resolve(root);
-  return abs === base || abs.startsWith(base + sep);
+function under(root, file) {
+  return file === root || file.startsWith(root + sep);
 }
 
-function artifactRoot(files) {
-  let root = resolve(files[0]);
-  if (!statSync(root).isDirectory()) {
-    root = dirname(root);
-  }
-  while (files.some((file) => !underRoot(file, root))) {
-    const parent = dirname(root);
-    if (parent === root) {
-      throw new Error("could not find a common root for artifact files");
+function commonRootFor(files) {
+  let root = dirname(files[0]);
+  for (const file of files.slice(1)) {
+    while (!under(root, file)) {
+      const parent = dirname(root);
+      if (parent === root) {
+        throw new Error(`no common root for artifact files under ${files[0]}`);
+      }
+      root = parent;
     }
-    root = parent;
   }
   return root;
 }
@@ -59,7 +56,8 @@ async function main() {
     console.error("no files to upload");
     process.exit(1);
   }
-  const commonRoot = artifactRoot(files);
+  // Captures live under RUNNER_TEMP, not the checkout; root must parent every file.
+  const commonRoot = commonRootFor(files);
   const client = new DefaultArtifactClient();
   const response = await client.uploadArtifact(
     name,
