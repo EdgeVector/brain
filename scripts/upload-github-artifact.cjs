@@ -3,7 +3,7 @@
 
 const { DefaultArtifactClient } = require("@actions/artifact");
 const { existsSync, readdirSync, statSync } = require("node:fs");
-const { join, relative, resolve } = require("node:path");
+const { dirname, join, relative, resolve, sep } = require("node:path");
 
 function collectFiles(root) {
   const abs = resolve(root);
@@ -26,6 +26,27 @@ function collectFiles(root) {
   return files;
 }
 
+function underRoot(file, root) {
+  const abs = resolve(file);
+  const base = resolve(root);
+  return abs === base || abs.startsWith(base + sep);
+}
+
+function artifactRoot(files) {
+  let root = resolve(files[0]);
+  if (!statSync(root).isDirectory()) {
+    root = dirname(root);
+  }
+  while (files.some((file) => !underRoot(file, root))) {
+    const parent = dirname(root);
+    if (parent === root) {
+      throw new Error("could not find a common root for artifact files");
+    }
+    root = parent;
+  }
+  return root;
+}
+
 async function main() {
   const name = process.argv[2];
   const roots = process.argv.slice(3);
@@ -38,7 +59,7 @@ async function main() {
     console.error("no files to upload");
     process.exit(1);
   }
-  const commonRoot = resolve(".");
+  const commonRoot = artifactRoot(files);
   const client = new DefaultArtifactClient();
   const response = await client.uploadArtifact(
     name,
