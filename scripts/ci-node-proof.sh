@@ -19,7 +19,11 @@ upload_captures() {
     return 0
   fi
   upload_done=1
-  bash scripts/upload-github-artifact.sh "$capture_name" "$BRAIN_OPERATION_ROOT/captures"
+  # Evidence only. Shared app-lastdb-gates@d449647f is contents:read, so
+  # ACTIONS_RUNTIME_TOKEN is unavailable here; the product proof already ran.
+  if ! bash scripts/upload-github-artifact.sh "$capture_name" "$BRAIN_OPERATION_ROOT/captures"; then
+    echo "Capture artifact upload skipped (no ACTIONS_RUNTIME_TOKEN under shared gates)." >>"$GITHUB_STEP_SUMMARY"
+  fi
 }
 
 node_cleanup() {
@@ -78,11 +82,7 @@ PY
 
 on_exit() {
   local status=$?
-  if [[ $status -eq 0 ]]; then
-    upload_captures
-  else
-    upload_captures || true
-  fi
+  upload_captures
   if [[ $status -ne 0 && "$cleanup_done" -eq 0 ]]; then
     node_cleanup || true
   fi
