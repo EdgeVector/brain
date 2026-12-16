@@ -24,11 +24,11 @@ pass+=("LASTDB_HOME=$LASTDB_HOME" "LASTDB_DATA_DIR=$LASTDB_HOME" "LASTDB_SOCKET_
 while IFS= read -r step; do
   argv=()
   while IFS= read -r word; do argv+=("$word"); done < <(jq -r '.argv[]' <<< "$step")
-  limit="$(jq -r '.timeout_s' <<< "$step")"
-  echo "run-manifest-steps: $phase: ${argv[*]} (timeout_s $limit)"
+  limit="$(jq -r '.timeout_ms / 1000 | ceil' <<< "$step")"
+  echo "run-manifest-steps: $phase: ${argv[*]} ($limit seconds)"
   started="$SECONDS"
   (cd "$source_dir" && env -i "${pass[@]}" "${argv[@]}" < /dev/null)
   took=$((SECONDS - started))
   echo "run-manifest-steps: $phase step took ${took}s of ${limit}s"
-  [ "$took" -lt "$limit" ] || { echo "run-manifest-steps: the step ran past its timeout_s" >&2; exit 1; }
+  [ "$took" -lt "$limit" ] || { echo "run-manifest-steps: the step ran past its time limit" >&2; exit 1; }
 done < "$list"

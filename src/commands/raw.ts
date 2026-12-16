@@ -1,5 +1,5 @@
 // `brain raw <method> <path> [body]` — passthrough to the LastDB node over
-// the SDK's socket. GET or POST; the path must start with `/api/` or `/v1/`
+// the SDK's socket. GET or POST; the path must start with `/api/v2/` or `/app/v6/`
 // (app read/write). The body must be the route's contract request.
 //
 // Body sources:
@@ -69,10 +69,10 @@ export function normalizeMethod(raw: string): RawMethod {
 }
 
 export function assertNodePath(path: string): void {
-  if (path.startsWith("/api/") || path.startsWith("/v1/")) return;
+  if (path.startsWith("/api/v2/") || path.startsWith("/app/v6/")) return;
   throw new BrainError({
     code: "invalid_raw_path",
-    message: `Path "${path}" must start with /api/ or /v1/.`,
+    message: `Path "${path}" must start with /api/v2/ or /app/v6/.`,
   });
 }
 

@@ -222,7 +222,11 @@ try {
     schemaHashes: parsed.schemaHashes, schemaIdentities: parsed.schemaIdentities,
     schemaFieldAliases: parsed.schemaFieldAliases };
   report.schema_definitions_sha256 = digest(JSON.stringify(manifest.schemas));
-  report.key_definitions = manifest.schemas.map(({ name, record_keys, field_keys }) => ({ name, record_keys, field_keys }));
+  report.key_definitions = manifest.schemas.map(({ name, record_keys, fields }) => ({
+    name,
+    record_keys,
+    field_keys: Object.fromEntries(Object.entries(fields).filter(([, field]) => field.key).map(([field, value]) => [field, value.key])),
+  }));
   report.selected_home = process.env.LASTDB_HOME;
 
   const client = new Client({ name: "brain-release-capture", version: "1.0.0" });

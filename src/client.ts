@@ -1,3 +1,5 @@
+import { rangeSpec, viaRangeSpec, type ViaRange } from "./read-ranges.ts";
+export type { ViaRange } from "./read-ranges.ts";
 import { canonicalProfilesForHashes } from "./canonical-vocabulary.ts";
 import { coordinateId, expectationMatches, toAppMutation, type RecordPreimage } from "./complete-record.ts";
 import { ownedSchemas, viaName } from "./multi-key.ts";
@@ -13,8 +15,8 @@ import { encodeFieldRequest, decodeFieldReply, isFieldDataRoute, type FieldAlias
 //
 // Record reads and writes go through the generated LastDB client (`read` and
 // `write`). The SDK declares the app API version for both operations.
-// Schema declaration, identity, and consent are not called. `GET /app/version` is
-// asked only by `brain doctor`.
+// The first data operation checks `GET /app/v6/version`. Further calls on this
+// client reuse that check, including `brain doctor`.
 
 import { cpus, homedir, loadavg } from "node:os";
 import { isAbsolute } from "node:path";
@@ -442,7 +444,7 @@ export type BatchMutationOptions = {
   durability?: "durable";
 };
 
-/** One point inside a batched POST /app/read. `range` null reads a hash key. */
+/** One point inside a batched POST /app/v6/read. `range` null reads a hash key. */
 export type BatchPointRead = {
   kind: "point";
   schemaHash: string;
@@ -452,7 +454,7 @@ export type BatchPointRead = {
   file?: boolean;
 };
 
-/** One range page of the primary key inside a batched POST /app/read. */
+/** One range page of the primary key inside a batched POST /app/v6/read. */
 export type BatchRangeRead = {
   kind: "range";
   schemaHash: string;
@@ -462,14 +464,7 @@ export type BatchRangeRead = {
   cursor?: string;
 };
 
-/**
- * A range of a field marked as an alternate key. `hash` is the field's value
- * (absent for a sorted field). `prefix`, `start` and `end` are typed values,
- * one for each `order_by` part from the left. `start` is included, `end` is not.
- */
-export type ViaRange = { hash?: string; prefix?: unknown[]; start?: unknown[]; end?: unknown[] };
-
-/** One page of a read through a marked field inside a batched POST /app/read. */
+/** One page of a read through a marked field inside a batched POST /app/v6/read. */
 export type BatchViaRead = {
   kind: "via";
   schemaHash: string;
@@ -517,9 +512,9 @@ export type NodeClient = {
   // version on its node-reachable line; a failure here must NOT be treated as
   // the node being down (the auto-identity probe owns that verdict).
   health(): Promise<HealthResult>;
-  // GET /app/version (the SDK's `checkVersion()`): the node's one app API
+  // GET /app/v6/version (the SDK's `checkVersion()`): the node's one app API
   // version, build, capabilities and extensions. A node that serves another app
-  // API version is a `version_mismatch` BrainError. Only `brain doctor` asks.
+  // API version is a `version_mismatch` BrainError. Data operations share this check.
   nodeVersion?(): Promise<AppVersionReply>;
   bootstrap(name: string): Promise<{ userHash: string }>;
   // App-identity consent handshake (app_identity v3.1). request-consent +
@@ -613,7 +608,7 @@ export type NodeClient = {
     fields: string[];
     keys: Array<{ hash: string; range?: string }>;
   }): Promise<QueryRow[]>;
-  // One POST /app/read for many independent items. Results line up with
+  // One POST /app/v6/read for many independent items. Results line up with
   // `items`. At most 64 items go on one request; a longer list is sent as
   // successive requests. A missing record is an empty row, not an error.
   // Any other item error is returned on that item so the caller can apply
@@ -650,6 +645,27 @@ export function newNodeClient(opts: {
   void opts.capability;
 
   const sdk = brainSdkClient(appId);
+  async function checkVersion(): Promise<AppVersionReply> {
+    try {
+      return await sdk.checkVersion();
+    } catch (err) {
+      if (err instanceof NodeVersionError) {
+        throw new BrainError({
+          code: "version_mismatch",
+          message: `This LastDB node (${err.build}) serves app API ${err.reported}. This brain needs app API ${err.expected}.`,
+          hint: "Run `lastdb app upgrade brain` to get the brain release for this LastDB, or update LastDB.",
+          cause: err,
+        });
+      }
+      throw mapSdkDataError(err, url, "GET", "/app/v6/version");
+    }
+  }
+  let checked: Promise<AppVersionReply> | undefined;
+  const nodeVersion = () => (checked ??= checkVersion().catch((error) => {
+    checked = undefined;
+    throw error;
+  }));
+
   const recordSchemas = new Map(ownedSchemas().flatMap(({ schema }) => [
     [schema.name, schema] as const,
     [`brain/${schema.name}`, schema] as const,
@@ -675,6 +691,7 @@ export function newNodeClient(opts: {
   // refusal of the whole request, and checks the reply against the contract.
   const sdkRead = async (reads: ReadItem[]): Promise<ReadResult[]> => {
     if (reads.length === 0) return [];
+    await nodeVersion();
     let pending = reads.map((_, index) => index);
     const out: ReadResult[] = new Array(reads.length);
     // A read through a field whose key LastDB is still filling is refused on
@@ -690,11 +707,11 @@ export function newNodeClient(opts: {
       try {
         reply = decodeFieldReply(
           request,
-          await nodeCall("POST /app/read", 0, verbose, (options) => sdk.read(request, options)),
+          await nodeCall("POST /app/v6/read", 0, verbose, (options) => sdk.read(request, options)),
           fieldProfiles,
         );
       } catch (err) {
-        const mapped = mapSdkDataError(err, url, "POST", "/app/read");
+        const mapped = mapSdkDataError(err, url, "POST", "/app/v6/read");
         if (timeouts + 1 < READ_TIMEOUT_ATTEMPTS && mapped.code === "service_timeout") {
           timeouts += 1;
           await new Promise((resolve) => setTimeout(resolve, READ_TIMEOUT_BACKOFF_MS));
@@ -722,10 +739,14 @@ export function newNodeClient(opts: {
 
   const writeMutations = async (mutations: WriteItem[]): Promise<WriteResult | { written: 0; revisions: string[] }> => {
     if (mutations.length === 0) return { written: 0, revisions: [] as string[] };
+    if (mutations.length > 1024) {
+      throw new BrainError({ code: "atomic_write_too_large", message: "An atomic write cannot exceed 1024 mutations." });
+    }
+    await nodeVersion();
     const request: WriteRequest = encodeFieldRequest({ mutations }, fieldProfiles);
     try {
-      verbose(`→ NODE POST /app/write count=${mutations.length}`);
-      const written = await nodeCall("POST /app/write", jsonBytes(request), verbose, (options) => sdk.write(request, options));
+      verbose(`→ NODE POST /app/v6/write count=${mutations.length}`);
+      const written = await nodeCall("POST /app/v6/write", jsonBytes(request), verbose, (options) => sdk.write(request, options));
       if (written.status !== "applied") {
         // A node whose key may only propose answers `pending`: no record has changed.
         throw new BrainError({
@@ -733,10 +754,10 @@ export function newNodeClient(opts: {
           message: "LastDB took the write as a proposal; the record has not changed yet.",
         });
       }
-      verbose(`← NODE POST /app/write written=${written.written}`);
+      verbose(`← NODE POST /app/v6/write written=${written.written}`);
       return written;
     } catch (err) {
-      throw mapSdkDataError(err, url, "POST", "/app/write");
+      throw mapSdkDataError(err, url, "POST", "/app/v6/write");
     }
   };
 
@@ -922,21 +943,7 @@ export function newNodeClient(opts: {
     health() {
       return appRouteUnavailable("/api/health");
     },
-    async nodeVersion() {
-      try {
-        return await sdk.checkVersion();
-      } catch (err) {
-        if (err instanceof NodeVersionError) {
-          throw new BrainError({
-            code: "version_mismatch",
-            message: `This LastDB node (${err.build}) serves app API ${err.reported}. This brain needs app API ${err.expected}.`,
-            hint: "Run `lastdb app upgrade brain` to get the brain release for this LastDB, or update LastDB.",
-            cause: err,
-          });
-        }
-        throw mapSdkDataError(err, url, "GET", "/app/version");
-      }
-    },
+    nodeVersion,
     bootstrap() {
       return appRouteUnavailable("/api/setup/bootstrap");
     },
@@ -1015,9 +1022,10 @@ export function newNodeClient(opts: {
         });
       }
       const read: ReadItem = {
+        kind: "range",
         schema: wire,
         via: viaName(wire, "updated_at"),
-        range: {} as unknown as Range,
+        range: { kind: "sorted" },
         keys_only: true,
         limit: listOpts.limit ?? QUERY_PAGE_SIZE,
         ...(listOpts.cursor ? { cursor: listOpts.cursor } : {}),
@@ -1055,6 +1063,7 @@ export function newNodeClient(opts: {
     async readVia({ schemaHash, via, range, limit, cursor, keysOnly }) {
       const { wire } = openSchema(schemaHash);
       const read: ReadItem = {
+        kind: "range",
         schema: wire,
         via,
         range: viaRangeSpec(range),
@@ -1250,7 +1259,7 @@ function wireSchemaName(schemaHash: string): string {
 function appRouteUnavailable(path: string): never {
   throw new BrainError({
     code: "app_api_route_unavailable",
-    message: `Brain does not call ${path}. A restricted app uses POST /app/read and POST /app/write.`,
+    message: `Brain does not call ${path}. A restricted app uses POST /app/v6/read and POST /app/v6/write.`,
   });
 }
 
@@ -1260,7 +1269,7 @@ function hasRecent(schema: { field_keys?: object } | undefined): boolean {
 
 /** Every record of a schema, newest first: a read of the sorted `updated_at` field. */
 function recentRead(wire: string): ReadItem {
-  return { schema: wire, via: viaName(wire, "updated_at"), range: {} as unknown as Range };
+  return { kind: "range", schema: wire, via: viaName(wire, "updated_at"), range: { kind: "sorted" } };
 }
 
 // The node waits up to 10 seconds for a fill, so a few attempts cover a long one.
@@ -1342,6 +1351,7 @@ function batchReadItem(wire: string, item: BatchRead): ReadItem {
   }
   const cursor = item.cursor && item.cursor.length > 0 ? item.cursor : undefined;
   return {
+    kind: "range",
     schema: wire,
     range: item.kind === "via" ? viaRangeSpec(item.range) : rangeSpec(item.range.hash, item.range),
     ...(item.kind === "via" ? { via: item.via } : {}),
@@ -1370,6 +1380,7 @@ function interpretBatchRead(result: ReadResult, item: BatchRead): BatchReadHit {
 function pointRead(schema: string, hash: string, range: string | null, file = false): ReadItem {
   const key: KeyInput = range === null ? { hash } : { hash, range };
   return {
+    kind: "key",
     schema,
     key,
     limit: 2,
@@ -1377,38 +1388,8 @@ function pointRead(schema: string, hash: string, range: string | null, file = fa
   };
 }
 
-function rangeSpec(
-  hash: string,
-  extra?: { prefix?: string; start?: string; end?: string },
-): Range {
-  // A range is hash alone, hash plus prefix, or hash plus start and end.
-  // Prefix and bounds are different forms. An open bound is an empty string.
-  if (typeof extra?.prefix === "string" && extra.prefix.length > 0) {
-    return { hash, prefix: extra.prefix };
-  }
-  const start = typeof extra?.start === "string" ? extra.start : undefined;
-  const end = typeof extra?.end === "string" ? extra.end : undefined;
-  if ((start !== undefined && start.length > 0) || (end !== undefined && end.length > 0)) {
-    return { hash, start: start && start.length > 0 ? start : "", end: end && end.length > 0 ? end : "" };
-  }
-  return { hash };
-}
-
-/** The range of a read through a marked field. Prefix and bounds are different forms. */
-function viaRangeSpec(range: ViaRange): Range {
-  const out: Record<string, unknown> = {};
-  if (range.hash !== undefined && range.hash.length > 0) out.hash = range.hash;
-  if (range.prefix && range.prefix.length > 0) {
-    out.prefix = range.prefix;
-  } else {
-    if (range.start && range.start.length > 0) out.start = range.start;
-    if (range.end && range.end.length > 0) out.end = range.end;
-  }
-  return out as unknown as Range;
-}
-
 function rangeRead(schema: string, range: Range): ReadItem {
-  return { schema, range };
+  return { kind: "range", schema, range };
 }
 
 function namedFilter(filter: object): string | null {
@@ -1433,7 +1414,7 @@ function planFilter(
     const hash = filter.HashKey;
     if (typeof hash !== "string" || hash.length === 0) invalidQuery("HashKey needs a non-empty hash.");
     if (schema?.schema_type === "HashRange") {
-      return { mode: "range", read: rangeRead(wire, { hash }) };
+      return { mode: "range", read: rangeRead(wire, { kind: "all", hash }) };
     }
     return { mode: "points", reads: [pointRead(wire, hash, null)] };
   }
@@ -1815,8 +1796,9 @@ const API_ERROR_RULES: ApiErrorRule[] = [
   {
     match: (_status, error) => error.code === "field_value_too_large",
     build: (_status, error, path) => {
-      const detail = error.detail !== undefined && error.detail.error === "field_value_too_large" ? error.detail : undefined;
-      const sizes = detail ? ` (${detail.size} bytes; the node's limit is ${detail.limit} bytes)` : "";
+      const detail = error.detail;
+      const sizes = detail && "kind" in detail && detail.kind === "field_value_too_large"
+        && "size" in detail && "limit" in detail ? ` (${detail.size} bytes; the node's limit is ${detail.limit} bytes)` : "";
       return {
         code: "record_too_large",
         message:

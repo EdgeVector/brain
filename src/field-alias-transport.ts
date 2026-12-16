@@ -4,7 +4,7 @@
  */
 export type FieldAliasProfiles = Record<string, Record<string, string>>;
 type ObjectValue = Record<string, unknown>;
-const dataRoute = /^\/v1\/(?:read|write)(?:[?#]|$)/;
+const dataRoute = /^\/app\/v6\/(?:read|write)(?:[?#]|$)/;
 /** True for the two data routes whose bodies carry field names. */
 export function isFieldDataRoute(path: string): boolean {
   return dataRoute.test(path);

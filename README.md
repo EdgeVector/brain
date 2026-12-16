@@ -17,8 +17,8 @@ compatibility commitment, independent of an app's age or registry channel.
 
 ## Install and configure
 
-Use Bun 1.3.10 or later. Installing Brain also installs its LastSeek
-dependency. Install through the signed registry:
+Use Bun 1.3.10 or later. Brain 6 requires LastDB app API 6 and installs
+LastSeek 0.8.x. On app API 5, use Brain 5 with LastSeek 0.7.x. Install through the signed registry:
 
 ```sh
 lastdb app install brain --accept-install
