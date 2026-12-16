@@ -7,6 +7,7 @@ on:
       - 'src/**'
       - 'scripts/brain_latency.mjs'
       - 'scripts/brain_read_latency.py'
+      - 'scripts/fetch-lastdb-api5.sh'
       - 'scripts/cleanup.py'
       - '.github/workflows/brain-read-latency.yml'
   push:
@@ -84,28 +85,13 @@ jobs:
               cp "$LASTDB" "$RUNNER_TEMP/brain-binaries/before-lastdb"
               ;;
             5)
-              # The migration's base app speaks API 5. Verify the pinned signed
-              # nightly exactly as lastdb-node verifies the current nightly.
-              before_tag=nightly-20261215-c6af5d89a
-              before_oid=c6af5d89a232d1d15bf463147d751765227d4188
-              asset=lastdb-aarch64-apple-darwin
+              # The migration's base app speaks API 5. Verify the published
+              # nightly used by its successful product gate.
+              before_tag=nightly-20261215-a31034580
+              before_oid=a31034580bcbdcbfff66170c2c928f4c81124091
               directory="$RUNNER_TEMP/brain-before-release"
-              mkdir "$directory"
-              gh release download "$before_tag" -R EdgeVector/lastdb -D "$directory" \
-                -p "$asset.tar.gz" -p "$asset.manifest.json" -p SHA256SUMS.txt
-              (
-                cd "$directory"
-                grep " $asset.tar.gz\$" SHA256SUMS.txt | shasum -a 256 --check --status
-                tar -xzf "$asset.tar.gz"
-              )
-              manifest="$directory/$asset.manifest.json"
-              test "$(jq -er .source_git_oid "$manifest")" = "$before_oid"
-              before_version="$(jq -er .version "$manifest")"
-              for name in lastdb lastdbd; do
-                want="$(jq -er --arg name "$name" '.binaries[] | select(.name == $name) | .sha256' "$manifest")"
-                have="$(shasum -a 256 "$directory/$name" | cut -d' ' -f1)"
-                test "$want" = "$have"
-              done
+              bash scripts/fetch-lastdb-api5.sh "$directory"
+              before_version="$(jq -er .version "$directory/lastdb-aarch64-apple-darwin.manifest.json")"
               cp "$directory/lastdbd" "$RUNNER_TEMP/brain-binaries/before"
               cp "$directory/lastdb" "$RUNNER_TEMP/brain-binaries/before-lastdb"
               ;;

@@ -24,7 +24,8 @@ pass+=("LASTDB_HOME=$LASTDB_HOME" "LASTDB_DATA_DIR=$LASTDB_HOME" "LASTDB_SOCKET_
 while IFS= read -r step; do
   argv=()
   while IFS= read -r word; do argv+=("$word"); done < <(jq -r '.argv[]' <<< "$step")
-  limit="$(jq -r '.timeout_ms / 1000 | ceil' <<< "$step")"
+  # A previous release's manifest expresses the timeout in seconds.
+  limit="$(jq -r 'if .timeout_ms != null then (.timeout_ms / 1000 | ceil) else .timeout_s end' <<< "$step")"
   echo "run-manifest-steps: $phase: ${argv[*]} ($limit seconds)"
   started="$SECONDS"
   (cd "$source_dir" && env -i "${pass[@]}" "${argv[@]}" < /dev/null)

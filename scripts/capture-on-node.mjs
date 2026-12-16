@@ -222,10 +222,12 @@ try {
     schemaHashes: parsed.schemaHashes, schemaIdentities: parsed.schemaIdentities,
     schemaFieldAliases: parsed.schemaFieldAliases };
   report.schema_definitions_sha256 = digest(JSON.stringify(manifest.schemas));
-  report.key_definitions = manifest.schemas.map(({ name, record_keys, fields }) => ({
+  report.key_definitions = manifest.schemas.map(({ name, record_keys, fields, field_keys }) => ({
     name,
     record_keys,
-    field_keys: Object.fromEntries(Object.entries(fields).filter(([, field]) => field.key).map(([field, value]) => [field, value.key])),
+    field_keys: Array.isArray(fields)
+      ? field_keys ?? {}
+      : Object.fromEntries(Object.entries(fields).filter(([, field]) => field.key).map(([field, value]) => [field, value.key])),
   }));
   report.selected_home = process.env.LASTDB_HOME;
 
