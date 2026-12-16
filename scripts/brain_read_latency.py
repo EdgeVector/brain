@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CI-only normal-app latency: the earlier app and this app, each on its own fresh home.
 
-Both arms run the same daemon: the newest LastDB nightly (app API 5 needs /app/*). The comparison measures the app change only.
+Each arm uses a verified LastDB nightly compatible with its app API. When the API changes, the comparison includes the daemon change.
 """
 import argparse
 import json
@@ -85,7 +85,8 @@ def lastdb(args, node, *arguments):
     """Run the release's `lastdb` program against this arm's owned node and return its JSON."""
     environment = {key: os.environ[key] for key in ("PATH", "HOME", "LANG") if key in os.environ}
     environment.update(LASTDB_HOME=str(node.home), LASTDB_SOCKET_PATH=str(node.socket))
-    result = subprocess.run([str(args.cli), *arguments], env=environment, stdin=subprocess.DEVNULL,
+    cli = args.before_cli if node.revision == args.before_revision else args.cli
+    result = subprocess.run([str(cli), *arguments], env=environment, stdin=subprocess.DEVNULL,
                             capture_output=True, text=True, timeout=600)
     if result.returncode:
         raise RuntimeError(f"lastdb {' '.join(arguments[:3])} failed ({result.returncode}): {result.stderr[-600:]}")
@@ -247,8 +248,9 @@ def summarize(args, runs):
              f"Before app: `{args.app_baseline_revision}`. After app: `{args.app_revision}`.",
              f"Before daemon: LastDB nightly `{args.before_tag}` (`{args.before_revision}`). "
              f"After daemon: LastDB nightly `{args.lastdb_tag}` (`{args.revision}`).",
-             "The comparison measures the app change only.",
-             f"Observed daemon: API `{daemon['api_version']}`, home format `{daemon['home_format']}`.",
+             "Each arm uses the daemon and contract compatible with its app API.",
+             f"Observed daemons: before API `{daemons['before']['api_version']}`, home format `{daemons['before']['home_format']}`. "
+             f"after API `{daemon['api_version']}`, home format `{daemon['home_format']}`.",
              "Each app creates its own generated home on a fresh daemon. No home is converted in place.",
              "Canonical definitions remain shared. Record values belong to each schema.",
              f"Paired repeats: {args.repeats}. Each pair uses equal generated records and full body bytes.",
@@ -328,7 +330,7 @@ def validate_lastdb_release(tag: str, version: str, revision: str) -> None:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("read", "operations"), required=True)
-    for name in ("binary", "before-binary", "cli", "lastdb-source", "baseline", "candidate", "output"):
+    for name in ("binary", "before-binary", "cli", "before-cli", "lastdb-source", "before-source", "baseline", "candidate", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("revision", "lastdb-tag", "lastdb-version", "before-revision", "before-tag", "before-version",
                  "app-revision", "app-baseline-revision"):
@@ -337,6 +339,8 @@ def main():
     parser.add_argument("--body-bytes", type=int, default=0)
     parser.add_argument("--samples", type=int, default=5)
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--worker-label", choices=("before", "after"), help=argparse.SUPPRESS)
+    parser.add_argument("--worker-repeat", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or platform.system() != "Darwin":
         parser.error("Measurements run only in macOS GitHub Actions (LastDB ships only the Apple silicon build)")
@@ -358,16 +362,22 @@ def main():
         except ValueError as error:
             parser.error(str(error))
     for root, revision in ((args.baseline, args.app_baseline_revision), (args.candidate, args.app_revision),
-                           (args.lastdb_source, args.revision)):
+                           (args.lastdb_source, args.revision), (args.before_source, args.before_revision)):
         observed = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
         if observed != revision:
             parser.error("A source checkout differs from its selected revision")
     args.baseline, args.candidate = args.baseline.resolve(), args.candidate.resolve()
     args.driver = args.candidate / "scripts/brain_latency.mjs"
+    if args.worker_label:
+        if args.worker_repeat not in range(1, args.repeats + 1):
+            parser.error("Invalid worker repeat")
+        # Load each release's own contract and harness in a separate interpreter.
+        source = args.before_source if args.worker_label == "before" else args.lastdb_source
+        sys.path.insert(0, str(source.resolve() / "scripts/benchmarks"))
+        from node import Node
+        run_case(args, Node, args.worker_label, args.worker_repeat)
+        return
     args.output.mkdir(parents=True, exist_ok=False)
-    sys.path.insert(0, str(args.lastdb_source.resolve() / "scripts/benchmarks"))
-    from node import Node
-
     runs, failures = [], {}
     for repeat in range(1, args.repeats + 1):
         for label in (("before", "after") if repeat % 2 else ("after", "before")):
@@ -376,7 +386,10 @@ def main():
             if label in failures:
                 continue
             try:
-                runs.append(run_case(args, Node, label, repeat))
+                subprocess.run([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:],
+                                "--worker-label", label, "--worker-repeat", str(repeat)], check=True)
+                metrics = args.output / f"{repeat:02d}-{label}" / "metrics.json"
+                runs.append(json.loads(metrics.read_text()))
             except Exception as error:
                 failures[label] = f"{label} repeat {repeat}: {error}"
                 print(f"FAILED {failures[label]}", flush=True)

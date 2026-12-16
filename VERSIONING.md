@@ -42,7 +42,7 @@ The starting point is the accepted 0.13.1 source
 | Records | Preserve the ten record types, their fields and status meanings, per-type slug identity, timestamps, full-body reads, append semantics, shrink protection, links and attachment bytes/pointers. Mutations use the resolved primary identity and retain unrelated fields. |
 | Storage | Preserve every owned schema, canonical identity and field map in `lastdb-app.json`, record-key order, marked alternate fields, list pages, cursor meaning, body/chunk records and native file pointers. Field-definition reuse does not share record values. |
 | Configuration | Keep `configVersion: 4`, `storageModel: multi-key-v1`, schema addresses/identities and field aliases readable. Keep `BRAIN_CONFIG` precedence, launcher-provided `LASTDB_APP_DATA`, and SDK socket selection through `LASTDB_SOCKET_PATH` or `LASTDB_HOME`. Do not silently replace another configuration or initialize a different node. |
-| Dependencies | The required app dependency map is `lastseek` `^0.7.0`. Brain runs the `lastseek` CLI, and LastSeek runs as itself with its own socket, grants and data folder. Bun 1.3.10 remains the minimum. `search` and `ask` still use bounded keyword-head fallback when the LastSeek index is not ready; `find` and explicit index operations report that they need it. |
+| Dependencies | Brain requires `lastseek` `^0.8.0`. Brain runs the `lastseek` CLI, and LastSeek runs as itself with its own socket, grants and data folder. Bun 1.3.10 remains the minimum. `search` and `ask` still use bounded keyword-head fallback when the LastSeek index is not ready; `find` and explicit index operations report that they need it. |
 
 The contract includes supported argument aliases such as `-n`/`--limit`,
 `--expand`/`--llm`, the accepted `--no-llm` no-op, MCP `query`/`question`, and
@@ -144,3 +144,10 @@ schemas, keys, configuration and CLI/MCP shapes are unchanged.
 This release requires LastDB app API 5. Nodes on earlier app APIs must use the previous compatible release. Required app versions are `lastseek ^0.7.0`.
 
 5.0.1 reads the compatibility hint from the installed SDK. The app API and data are unchanged.
+
+## 6.0.0
+
+Brain 6 requires LastDB app API 6 and LastSeek `^0.8.0`. The SDK is 7.8.0.
+The manifest now groups each field declaration with its type and key marks.
+Keep the existing schema identities, keys, field aliases and stored config.
+Nodes on app API 5 continue to resolve Brain 5 with LastSeek 0.7.x.

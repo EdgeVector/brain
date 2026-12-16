@@ -17,10 +17,13 @@ def validate(receipt):
         if state["tiered_runs"] or state["merging_runs"] or state["held_retired_bytes"]:
             raise RuntimeError(f"cleanup completed with unfinished {name} work")
         for measure in ("frontier", "generation"):
-            key = name + "_" + measure
-            if receipt["completed_through"][key] < receipt["target"][key]:
+            # API 2 renamed each store's frontier to its head.
+            key = name + "_" + ("head" if measure == "frontier" and "main_head" in receipt["target"] else measure)
+            done, target = receipt["completed_through"][key], receipt["target"][key]
+            if type(done) is not int or type(target) is not int or done < target:
                 raise RuntimeError(f"cleanup did not cover its {name} target")
-    if not receipt.get("request_id") or receipt.get("completed_at") is None:
+    completed = receipt.get("completed_at_ms", receipt.get("completed_at"))
+    if not receipt.get("request_id") or completed is None:
         raise RuntimeError("cleanup lacks a durable request identity or completion time")
 
 

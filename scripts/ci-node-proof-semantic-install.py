@@ -90,7 +90,11 @@ run("app", "install", "lastseek", "--env", "prod", "--channel", "next", "--accep
 receipt = json.loads(
     (home / ".local/share/lastdb-apps/lastseek/current/lastdb-app-install.json").read_text()
 )
-if receipt.get("sha") != catalog.get("sha") or receipt.get("version") != catalog.get("app_version"):
+if (
+    receipt.get("version") != 1
+    or receipt.get("sha") != catalog.get("sha")
+    or receipt.get("app_version") != catalog.get("app_version")
+):
     raise RuntimeError("The signed catalog changed or installed receipt differs; qualify again")
 facts = {
     key: catalog.get(key)
@@ -108,7 +112,7 @@ facts = {
 }
 facts.update(
     installed_source=receipt["sha"],
-    installed_version=receipt["version"],
+    installed_version=receipt["app_version"],
     launcher=str(launchers / "lastseek"),
     scope="native signed PROD next install on generated owner",
 )

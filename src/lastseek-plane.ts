@@ -478,7 +478,7 @@ async function resolveHitAddresses(hits: LastSeekHit[], scopes?: readonly string
     endFetch(started, "LastSeek schema metadata");
   }
   // The SDK checked the reply against the contract (`SchemasListReply`).
-  if (reply.ok !== true || reply.full_included !== true || reply.count !== reply.schemas.length) {
+  if (reply.full_included !== true || reply.count !== reply.schemas.length) {
     throw failure("the node did not confirm complete full metadata");
   }
   const names = new Set<string>();

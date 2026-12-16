@@ -751,15 +751,15 @@ Exits non-zero if any check fails or the pollution probe FAILs.`,
   raw: `brain raw <method> <path> [body]
 
 Passthrough to the LastDB node over its Unix socket (the SDK's socket).
-GET and POST on \`/api/\` and \`/v1/\` paths are accepted. The app socket
-serves only the app API (\`/v1/\`) and answers \`not_found\` for any other
+GET and POST on \`/api/v2/\` and \`/app/v6/\` paths are accepted. The app socket
+serves only the app API (\`/app/v6/\`) and answers \`not_found\` for any other
 path. The body must be the route's LastDB contract request.
 Body argument is treated as the literal request body; omit or pass \`-\`
 to read from stdin. Exits 0 on 2xx, 1 otherwise.
 
 Examples:
-  brain raw GET /app/version
-  brain raw POST /app/read '{"reads":[{"schema":"brain/Concept","key":{"hash":"my-slug"}}]}'`,
+  brain raw GET /app/v6/version
+  brain raw POST /app/v6/read '{"reads":[{"kind":"key","schema":"brain/Concept","key":{"hash":"my-slug"}}]}'`,
   delete: `brain delete <slug> [--type T] [--force] [--json]
 brain delete --tag T [--type T] [--status S] [--yes] [--force] [--json]
 

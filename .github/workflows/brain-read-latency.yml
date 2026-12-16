@@ -1,12 +1,13 @@
 name: Brain read latency
-# Both arms run the newest signed DEV nightly. Brain is app API 5; Homebrew stable is
-# still 0.23.x and cannot serve /app/* routes, so stable is not a valid harness here.
+# Each arm uses a verified DEV nightly compatible with its app API. Homebrew
+# stable cannot serve the app routes used here.
 on:
   pull_request:
     paths:
       - 'src/**'
       - 'scripts/brain_latency.mjs'
       - 'scripts/brain_read_latency.py'
+      - 'scripts/fetch-lastdb-api5.sh'
       - 'scripts/cleanup.py'
       - '.github/workflows/brain-read-latency.yml'
   push:
@@ -49,14 +50,15 @@ jobs:
       - run: node --check scripts/brain_latency.mjs
       - name: Fetch and verify the newest LastDB nightly
         id: lastdb
-        uses: EdgeVector/.github/lastdb-node@d449647f04e8ff727484074a7ec23053bc2d6d7e
+        uses: EdgeVector/.github/lastdb-node@e3a73e828f3eeea79d84325e860e3db0327c3314
         with:
           channel: nightly
           manifest: lastdb-app.json
           start: "false"
-      - name: Name the one daemon for both arms
+      - name: Select a compatible daemon for each app revision
         id: daemon
         env:
+          GH_TOKEN: ${{ github.token }}
           LASTDBD: ${{ steps.lastdb.outputs.lastdbd }}
           LASTDB: ${{ steps.lastdb.outputs.lastdb }}
           TAG: ${{ steps.lastdb.outputs.tag }}
@@ -67,13 +69,38 @@ jobs:
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/brain-binaries"
-          cp "$LASTDBD" "$RUNNER_TEMP/brain-binaries/before"
           cp "$LASTDBD" "$RUNNER_TEMP/brain-binaries/after"
           cp "$LASTDB" "$RUNNER_TEMP/brain-binaries/lastdb"
+          baseline="$RUNNER_TEMP/brain-baseline-manifest"
+          git init "$baseline"
+          git -C "$baseline" fetch --depth 1 https://github.com/EdgeVector/brain.git "$APP_BEFORE"
+          test "$(git -C "$baseline" rev-parse FETCH_HEAD)" = "$APP_BEFORE"
+          api="$(git -C "$baseline" show FETCH_HEAD:lastdb-app.json | jq -er .app_api_version)"
+          case "$api" in
+            6)
+              before_tag="$TAG"
+              before_oid="$OID"
+              before_version="$VERSION"
+              cp "$LASTDBD" "$RUNNER_TEMP/brain-binaries/before"
+              cp "$LASTDB" "$RUNNER_TEMP/brain-binaries/before-lastdb"
+              ;;
+            5)
+              # The migration's base app speaks API 5. Verify the published
+              # nightly used by its successful product gate.
+              before_tag=nightly-20261215-a31034580
+              before_oid=a31034580bcbdcbfff66170c2c928f4c81124091
+              directory="$RUNNER_TEMP/brain-before-release"
+              bash scripts/fetch-lastdb-api5.sh "$directory"
+              before_version="$(jq -er .version "$directory/lastdb-aarch64-apple-darwin.manifest.json")"
+              cp "$directory/lastdbd" "$RUNNER_TEMP/brain-binaries/before"
+              cp "$directory/lastdb" "$RUNNER_TEMP/brain-binaries/before-lastdb"
+              ;;
+            *) echo "Unsupported baseline app API: $api" >&2; exit 1 ;;
+          esac
           printf 'tag=%s\noid=%s\nversion=%s\nbefore_tag=%s\nbefore_oid=%s\nbefore_version=%s\n' \
-            "$TAG" "$OID" "$VERSION" "$TAG" "$OID" "$VERSION" >> "$GITHUB_OUTPUT"
+            "$TAG" "$OID" "$VERSION" "$before_tag" "$before_oid" "$before_version" >> "$GITHUB_OUTPUT"
           cd "$RUNNER_TEMP/brain-binaries"
-          shasum -a 256 before after lastdb > SHA256SUMS
+          shasum -a 256 before after lastdb before-lastdb > SHA256SUMS
       - name: Retain the lastdb support code of the release's source
         env:
           LASTDB_REVISION: ${{ steps.daemon.outputs.oid }}
@@ -128,11 +155,16 @@ jobs:
       - name: Retain the source reader and daemon support code
         env:
           LASTDB_REVISION: ${{ needs.build.outputs.oid }}
+          BEFORE_LASTDB_REVISION: ${{ needs.build.outputs.before_oid }}
         shell: bash
         run: |
           set -euo pipefail
-          for label in brain-before lastdb-source; do
-            if [ "$label" = brain-before ]; then repository=brain; revision="$APP_BEFORE"; else repository=lastdb; revision="$LASTDB_REVISION"; fi
+          for label in brain-before lastdb-source lastdb-before; do
+            case "$label" in
+              brain-before) repository=brain; revision="$APP_BEFORE" ;;
+              lastdb-source) repository=lastdb; revision="$LASTDB_REVISION" ;;
+              lastdb-before) repository=lastdb; revision="$BEFORE_LASTDB_REVISION" ;;
+            esac
             directory="$RUNNER_TEMP/$label"
             git init "$directory"
             git -C "$directory" remote add origin "https://github.com/EdgeVector/$repository.git"
@@ -150,7 +182,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/brain-binaries"
           shasum -a 256 --check SHA256SUMS
-          chmod +x before after lastdb
+          chmod +x before after lastdb before-lastdb
       - name: Measure the actual app operations before and after
         env:
           MATRIX_MODE: ${{ matrix.mode }}
@@ -167,8 +199,10 @@ jobs:
           python3 scripts/brain_read_latency.py --mode "$MATRIX_MODE" \
             --baseline "$RUNNER_TEMP/brain-before" --candidate "$GITHUB_WORKSPACE" \
             --app-baseline-revision "$APP_BEFORE" --app-revision "$APP_AFTER" \
-            --lastdb-source "$RUNNER_TEMP/lastdb-source" --binary "$RUNNER_TEMP/brain-binaries/after" \
-            --before-binary "$RUNNER_TEMP/brain-binaries/before" --cli "$RUNNER_TEMP/brain-binaries/lastdb" --before-revision "$BEFORE_LASTDB_REVISION" --before-tag "$BEFORE_LASTDB_TAG" \
+            --lastdb-source "$RUNNER_TEMP/lastdb-source" --before-source "$RUNNER_TEMP/lastdb-before" \
+            --binary "$RUNNER_TEMP/brain-binaries/after" --before-binary "$RUNNER_TEMP/brain-binaries/before" \
+            --cli "$RUNNER_TEMP/brain-binaries/lastdb" --before-cli "$RUNNER_TEMP/brain-binaries/before-lastdb" \
+            --before-revision "$BEFORE_LASTDB_REVISION" --before-tag "$BEFORE_LASTDB_TAG" \
             --before-version "$BEFORE_LASTDB_VERSION" \
             --revision "$LASTDB_REVISION" --lastdb-tag "$LASTDB_TAG" --lastdb-version "$LASTDB_VERSION" \
             --records "$MATRIX_RECORDS" --repeats "$MATRIX_REPEATS" --samples 5 \

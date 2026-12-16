@@ -139,7 +139,7 @@ function assembleNamedPage(
 
 /**
  * Full named-key chains for many scopes. Each round sends every scope's next
- * page in one `/app/read`. The card order of each chain matches `namedCards`.
+ * page in one `/app/v6/read`. The card order of each chain matches `namedCards`.
  */
 export async function namedCardChains(
   node: NodeClient,
@@ -189,7 +189,7 @@ export async function namedCardChains(
 /**
  * One chain per hash, in the same order. A hash that is not a named scope is
  * null so the caller can read its stored pages. Named scopes share each page
- * wave in one `/app/read`.
+ * wave in one `/app/v6/read`.
  */
 export async function namedChainsForHashes(
   node: NodeClient,
