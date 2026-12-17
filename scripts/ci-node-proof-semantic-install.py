@@ -85,21 +85,29 @@ def run(*arguments, timeout=900):
     return json.loads(output)
 
 
-catalog = run("app", "list", "lastseek", "--catalog-entry", "--env", "prod", "--channel", "next", "--json")
-run("app", "install", "lastseek", "--env", "prod", "--channel", "next", "--accept-install", "--json")
+channel = {"nightly": "next", "stable": "stable"}[os.environ["LASTDB_CHANNEL"]]
+api = json.loads((Path(__file__).resolve().parents[1] / "lastdb-app.json").read_text())["app_api_version"]
+catalog = run("app", "list", "lastseek", "--catalog-entry", "--env", "prod", "--channel", channel, "--json")
+if catalog["app_id"] != "lastseek" or catalog["channel"] != channel or catalog["api_version"] != api:
+    raise RuntimeError("LastSeek listing does not match the Registry channel and app API")
+run("app", "install", "lastseek", "--env", "prod", "--channel", channel, "--accept-install", "--json")
 receipt = json.loads(
     (home / ".local/share/lastdb-apps/lastseek/current/lastdb-app-install.json").read_text()
 )
 if (
     receipt.get("version") != 1
-    or receipt.get("sha") != catalog.get("sha")
+    or receipt.get("channel") != channel
+    or any(receipt["listing"][k] != catalog[k] for k in ("channel", "api_version", "app_id", "sha", "app_version"))
+    or receipt.get("sha") != catalog["sha"]
     or receipt.get("app_version") != catalog.get("app_version")
 ):
     raise RuntimeError("The signed catalog changed or installed receipt differs; qualify again")
+print(f"Verified LastSeek {catalog['app_version']} from PROD {channel} for app API {api}")
 facts = {
     key: catalog.get(key)
     for key in (
         "app_id",
+        "channel",
         "app_version",
         "sha",
         "api_version",
@@ -114,7 +122,7 @@ facts.update(
     installed_source=receipt["sha"],
     installed_version=receipt["app_version"],
     launcher=str(launchers / "lastseek"),
-    scope="native signed PROD next install on generated owner",
+    scope=f"native signed PROD {channel} install on generated owner",
 )
 binary = home / ".local/share/lastdb-apps/lastseek/current/source/dist/lastseek"
 facts["installed_binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
