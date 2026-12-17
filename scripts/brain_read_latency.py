@@ -19,6 +19,8 @@ import cleanup
 
 OPERATIONS = ("get", "first_page", "all_summaries", "all_records", "snapshot_counts",
               "bulk_selection", "migration_read", "search_fallback")
+# Each subprocess builds its own environment. Even a local status call can count a new home.
+CI_TELEMETRY = {"CI": "true", "LASTDB_TELEMETRY": "off"}
 
 
 def save(path, value):
@@ -44,7 +46,7 @@ def app(args, node, destination, label, phase, samples=0, tag=None):
     environment = {key: value for key, value in os.environ.items()
                    if not key.startswith(("LASTDB", "FOLD", "BRAIN", "LASTSEEK", "SENTRY", "OTEL"))
                    and key not in ("GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY")}
-    environment.update(LASTDB_ISOLATED_COPY="1", LASTDB_SUPPRESS_RECOVERY_PHRASE="1",
+    environment.update(CI_TELEMETRY, LASTDB_ISOLATED_COPY="1", LASTDB_SUPPRESS_RECOVERY_PHRASE="1",
                        BRAIN_FORCE_FILE_KEYCHAIN="1",
                        BRAIN_CONFIG=str(destination / "config.json"),
                        LASTDB_SOCKET_PATH=str(node.socket) if node else "",
@@ -84,13 +86,19 @@ def app(args, node, destination, label, phase, samples=0, tag=None):
 def lastdb(args, node, *arguments):
     """Run the release's `lastdb` program against this arm's owned node and return its JSON."""
     environment = {key: os.environ[key] for key in ("PATH", "HOME", "LANG") if key in os.environ}
-    environment.update(LASTDB_HOME=str(node.home), LASTDB_SOCKET_PATH=str(node.socket))
+    environment.update(CI_TELEMETRY, LASTDB_HOME=str(node.home), LASTDB_SOCKET_PATH=str(node.socket))
     cli = args.before_cli if node.revision == args.before_revision else args.cli
     result = subprocess.run([str(cli), *arguments], env=environment, stdin=subprocess.DEVNULL,
                             capture_output=True, text=True, timeout=600)
     if result.returncode:
         raise RuntimeError(f"lastdb {' '.join(arguments[:3])} failed ({result.returncode}): {result.stderr[-600:]}")
     return json.loads(result.stdout)
+
+
+def verify_usage_off(args, node):
+    usage = lastdb(args, node, "telemetry", "status", "--json")["usage"]
+    if usage["enabled"] is not False or usage["install_id"] is not None:
+        raise RuntimeError("The generated home has usage counts enabled or an install ID")
 
 
 def finish_setup(args, node, output):
@@ -171,6 +179,7 @@ def run_case(args, Node, label, repeat):
                                  else (args.binary, args.revision, args.lastdb_version))
     node = Node(binary, revision, destination,
                 temporary_directory=Path(os.environ["RUNNER_TEMP"]).resolve(), environment={
+                    **CI_TELEMETRY,
                     "LASTDB_SELF_METRICS_TO_DB": "false",
                     "LASTDB_BYTE_BACKUP_V2_ENABLED": "false", "LASTDB_TTL_SWEEP": "0"})
     # The helper expects a `bench-<revision>` build unless the caller names the published version.
@@ -178,6 +187,7 @@ def run_case(args, Node, label, repeat):
     result = {"label": label, "repeat": repeat, "results": []}
     try:
         node.start()
+        verify_usage_off(args, node)
         cloud_off(args, node, destination, "start")
         # The installer places schemas before the app starts. Init no longer does.
         place_app_schemas(node, args.baseline if label == "before" else args.candidate)
@@ -216,6 +226,7 @@ def run_case(args, Node, label, repeat):
                 result.update(input_sha256=measured["input_sha256"], body_bytes=measured["body_bytes"])
                 print(f"{destination.name}: {phase} complete", flush=True)
         cloud_off(args, node, destination, "final")
+        verify_usage_off(args, node)
         result["cloud_sync_off"] = True
         result["disk"] = node.disk_breakdown()
         save(destination / "metrics.json", result)
@@ -252,6 +263,7 @@ def summarize(args, runs):
              f"Observed daemons: before API `{daemons['before']['api_version']}`, home format `{daemons['before']['home_format']}`. "
              f"after API `{daemon['api_version']}`, home format `{daemon['home_format']}`.",
              "Each app creates its own generated home on a fresh daemon. No home is converted in place.",
+             "Every generated home reported usage counts off and no install ID before and after the run.",
              "Canonical definitions remain shared. Record values belong to each schema.",
              f"Paired repeats: {args.repeats}. Each pair uses equal generated records and full body bytes.",
              "Restart uses the same generated files and a fresh daemon. The OS file cache is not cleared.",
