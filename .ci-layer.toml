@@ -2,3 +2,5 @@
 # depends_on: EdgeVector repositories below this one that CI may use.
 layer = "app"
 depends_on = ["lastdb", "homebrew-lastdb"]
+# Only the pinned lower-level source may be fetched by Git.
+source_inputs = ["lastdb"]
