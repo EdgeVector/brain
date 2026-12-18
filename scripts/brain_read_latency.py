@@ -101,16 +101,17 @@ def verify_usage_off(args, node):
         raise RuntimeError("The generated home has usage counts enabled or an install ID")
 
 
-def finish_setup(args, node, output):
+def finish_setup(args, node, contract, output):
     """Reclaim setup garbage once, outside the measured requests."""
-    # POST /api/db/flush takes no body; method="POST" avoids treating {} as a request payload.
-    flushed, _, _ = node.call("/api/db/flush", method="POST")
+    # A flush has no request body, so take its method from the same release as the daemon.
+    flush = contract.route("dbFlush")
+    flushed, _, _ = node.call(flush["path"], method=flush["method"])
     if flushed["durable"] is not True:
         raise RuntimeError("The app setup lacks a durable flush")
     save(output / "setup-cleanup.json", cleanup.request_and_wait(lambda *arguments: lastdb(args, node, *arguments)))
 
 
-def place_app_schemas(node, source):
+def place_app_schemas(node, contract, source):
     """Place lastdb-app.json on the owner socket the way the installer does.
 
     Outside `lastdb dev`, the lastdb CLI has no command that only places schemas
@@ -130,6 +131,7 @@ def place_app_schemas(node, source):
         raise RuntimeError("lastdb-app.json app_id must be a non-empty name without '/'")
     if not isinstance(schemas, list):
         raise RuntimeError("manifest schemas must be a list of schema declarations")
+    declare = contract.route("appsDeclareSchema")
     for entry in schemas:
         if not isinstance(entry, dict):
             raise RuntimeError("schema declaration is not an object")
@@ -140,7 +142,7 @@ def place_app_schemas(node, source):
         if retention is not None:
             body["retention"] = retention
         try:
-            node.call("/api/apps/declare-schema", body)
+            node.call(declare["path"], body, method=declare["method"])
         except RuntimeError as error:
             raise RuntimeError(f"schema '{name}' was refused: {error}") from error
 
@@ -172,7 +174,7 @@ def observed_daemon(node, destination, release):
     return {"version": reply, "api_version": reply["api_version"], "home_format": node.home_format()}
 
 
-def run_case(args, Node, label, repeat):
+def run_case(args, Node, contract, label, repeat):
     destination = args.output / f"{repeat:02d}-{label}"
     destination.mkdir()
     binary, revision, release = ((args.before_binary, args.before_revision, args.before_version) if label == "before"
@@ -190,14 +192,14 @@ def run_case(args, Node, label, repeat):
         verify_usage_off(args, node)
         cloud_off(args, node, destination, "start")
         # The installer places schemas before the app starts. Init no longer does.
-        place_app_schemas(node, args.baseline if label == "before" else args.candidate)
+        place_app_schemas(node, contract, args.baseline if label == "before" else args.candidate)
         app(args, node, destination, label, "setup")
         result["daemon"] = observed_daemon(node, destination, release)
         if args.mode == "read":
             seeded = app(args, node, destination, label, "seed")
             result.update(input_sha256=seeded["input_sha256"], body_bytes=seeded["body_bytes"])
         cloud_off(args, node, destination, "setup")
-        finish_setup(args, node, destination)
+        finish_setup(args, node, contract, destination)
         node.stop()
         node.start()
         cloud_off(args, node, destination, "reopen")
@@ -386,8 +388,8 @@ def main():
         # Load each release's own contract and harness in a separate interpreter.
         source = args.before_source if args.worker_label == "before" else args.lastdb_source
         sys.path.insert(0, str(source.resolve() / "scripts/benchmarks"))
-        from node import Node
-        run_case(args, Node, args.worker_label, args.worker_repeat)
+        from node import Node, contract
+        run_case(args, Node, contract, args.worker_label, args.worker_repeat)
         return
     args.output.mkdir(parents=True, exist_ok=False)
     runs, failures = [], {}

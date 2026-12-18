@@ -50,6 +50,7 @@ jobs:
       - run: node --check scripts/brain_latency.mjs
       - name: Fetch and verify the newest LastDB nightly
         id: lastdb
+        # app-ci-rules-ok: Download only. The two app revisions can require different daemon APIs.
         uses: EdgeVector/.github/lastdb-node@e3a73e828f3eeea79d84325e860e3db0327c3314
         with:
           channel: nightly
@@ -59,6 +60,7 @@ jobs:
         id: daemon
         env:
           GH_TOKEN: ${{ github.token }}
+          # app-ci-rules-ok: Compare verified binaries on isolated homes. A dev relay would capture writes and change the measurement.
           LASTDBD: ${{ steps.lastdb.outputs.lastdbd }}
           LASTDB: ${{ steps.lastdb.outputs.lastdb }}
           TAG: ${{ steps.lastdb.outputs.tag }}
@@ -91,7 +93,9 @@ jobs:
               before_oid=a31034580bcbdcbfff66170c2c928f4c81124091
               directory="$RUNNER_TEMP/brain-before-release"
               bash scripts/fetch-lastdb-api5.sh "$directory"
+              # app-ci-rules-ok: Read the verified API 5 manifest to identify the older comparison arm.
               before_version="$(jq -er .version "$directory/lastdb-aarch64-apple-darwin.manifest.json")"
+              # app-ci-rules-ok: Keep the API 5 daemon paired with its CLI for the older app.
               cp "$directory/lastdbd" "$RUNNER_TEMP/brain-binaries/before"
               cp "$directory/lastdb" "$RUNNER_TEMP/brain-binaries/before-lastdb"
               ;;
