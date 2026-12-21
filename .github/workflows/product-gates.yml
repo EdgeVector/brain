@@ -40,4 +40,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: EdgeVector/.github/app-stable-install@94971ba78350cfeb9366ee981c12bf87cf53ac96
+      - uses: EdgeVector/.github/app-stable-install@511584e80cedc41b94787e7bb261485ec2d1525e
