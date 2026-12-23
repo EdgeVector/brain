@@ -165,11 +165,3 @@ carry the evidence; raw captures do not belong in Git.
 
 LastDB builds and app product qualification run in CI. Tests and fixture
 harnesses are retired. See [VERSIONING.md](VERSIONING.md) for release criteria.
-
-## Contributing
-
-Open issues and pull requests in this repository. LastDB's
-[contributing guide](https://github.com/EdgeVector/lastdb/blob/main/CONTRIBUTING.md)
-and [code of conduct](https://github.com/EdgeVector/lastdb/blob/main/CODE_OF_CONDUCT.md)
-apply here too. Ask questions in
-[LastDB Discussions](https://github.com/EdgeVector/lastdb/discussions).
