@@ -21,14 +21,13 @@
 //               in, not added alongside it, so the four segments still sum to
 //               the total. Before this existed a 30 s `lastseek` reported as
 //               `pre-send 30.7s` and read as brain's own boot — the CLI held
-//               the fact and named the wrong owner
-//               (`papercut-brain-ask-pre-send-35s-exceeds-agent-45s-bash-timeout-routines-idle-to-50-min-timeout-20260903`,
-//               where the filer had to guess "embedding of the question, or
-//               process start").
+//               the fact and named the wrong owner,
+//               leaving a reader to guess "embedding of the question, or
+//               process start".
 //
 // The report is one stderr line, printed only when the total crosses
 // `BRAIN_SLOW_CALL_THRESHOLD_MS` (default 10 s; `0` disables) or always
-// under `BRAIN_PHASE_TIMING=1`. Threshold crossings are the papercut's
+// under `BRAIN_PHASE_TIMING=1`. Threshold crossings are the
 // stall shape, so the breakdown self-reports exactly when someone needs it,
 // without anyone re-running a vanished stall under a debug flag.
 

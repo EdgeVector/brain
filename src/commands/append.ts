@@ -149,8 +149,7 @@ export async function appendCmd(opts: AppendOptions): Promise<void> {
 
   // Read back before reporting success. The printed lengths used to be the
   // COMPUTED ones, so a write the node cut or dropped still printed a full
-  // "(1623 → 2000)" success line while the stored addendum ended mid-word
-  // (papercut-brain-append-papercut-truncates-body-at-2000-chars-20260922).
+  // "(1623 → 2000)" success line while the stored addendum ended mid-word.
   // The line below now reports what the node holds, and a mismatch is an
   // error, not a success.
   const seen = await withReadRetry(

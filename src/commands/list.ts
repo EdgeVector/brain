@@ -74,7 +74,7 @@ export type ListOptions = {
 // `--json` stdout serializer and the MCP `onResult` sink.
 //
 // Row mode is an honesty envelope (`items`/`total`/`truncated`), not a bare
-// array: `brain list` is a sample, never a census (Tom 2026-08-06). Callers
+// array: `brain list` is a sample, never a census. Callers
 // that need completeness-dependent sweeps must use search / point reads.
 // `--count` mode still returns the match count only.
 export type ListPageResult = {
