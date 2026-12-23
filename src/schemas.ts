@@ -327,7 +327,7 @@ export const decisionSchema: AddSchemaRequest = {
       status: DECISION_STATUSES.join("|"),
       program: "owning program / North Star slug (empty string if none)",
       gate_slug: "open-decisions gate this clears (empty string if none)",
-      decided_by: "who made the call (e.g. Tom)",
+      decided_by: "who made the call",
       decided_on: "RFC 3339 date the decision was made",
       tags: "array of freeform tags",
       created_at: "RFC 3339 timestamp",

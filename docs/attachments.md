@@ -11,8 +11,7 @@ Brain records used to be text-only: PDFs, images, and other artifacts lived
 outside the brain with informal text-path "pointers". Attachments put the
 actual bytes in the brain — content-addressed, cloud-synced, and **excluded
 from every search index by construction**. Since v2 the bytes are the
-**record's own LastDB file** (LastDB API 23, design
-`design-lastdb-no-shared-file-blobs-20261102`): a record has at most one
+**record's own LastDB file** (LastDB API 23): a record has at most one
 file, kept with the record and encrypted in the node's CAS run home, which
 the cloud backup sends to B2. No field value names a file.
 

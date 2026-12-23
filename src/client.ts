@@ -314,10 +314,10 @@ export function timeoutError(
 ): BrainError {
   return new BrainError({
     code: "service_timeout",
-    // No DOCTOR_TIP here. A timeout means BUSY, not down, and the standing
-    // workspace rule is: do not run doctor/restart for a timeout — retry, and
-    // name the load with `lastdb admin ops`. The tip sent automated callers toward doctor on
-    // every busy read (papercut-brain-busy-timeout-suggests-doctor-20260922).
+    // No DOCTOR_TIP here. A timeout means BUSY, not down: do not
+    // run doctor/restart for a timeout — retry, and name the load with
+    // `lastdb admin ops`. The tip sent automated callers toward doctor on
+    // every busy read.
     message: `node did not respond within ${timeoutMs}ms (${method} ${path}) — busy, not down: retry with backoff; \`lastdb admin ops\` names the load. Do not run doctor or restart for a timeout.`,
     hint: timeoutHint(),
     cause,

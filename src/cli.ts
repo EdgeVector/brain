@@ -1626,8 +1626,7 @@ function isParseArgsUsageError(err: unknown): boolean {
 
 // A free-text value that starts with `-` ("--help now prints ...") is refused
 // by strict parseArgs unless it is joined as `--flag=value`. A batch of
-// `papercut close --evidence "..."` calls lost a row that way on 2026-09-23
-// (papercut-brain-free-text-flag-value-starting-with-dash-rejected-20260923).
+// `papercut close --evidence "..."` calls lost a row that way.
 // Join `--<string-option> <value>` when the value cannot itself be a flag:
 // it contains whitespace, or it is not shaped like `-x` / `--name[=...]`. A
 // real flag after a string option still reaches parseArgs unchanged, so a
