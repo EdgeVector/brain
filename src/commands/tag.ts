@@ -21,6 +21,7 @@ import {
   buildResidentWritePlan,
   commitResidentWritePlan,
   recordFromPrimaryFields,
+  withConflictRetry,
 } from "../resident-write-plan.ts";
 import { formatIndexNotes } from "../write-confirmation.ts";
 
@@ -97,39 +98,44 @@ export async function tagCmd(opts: TagOptions): Promise<void> {
   }
 
   const { node } = newWriteClientFromCfg(opts.cfg, opts.verbose);
-  const only = await resolveBySlug({
-    node,
-    cfg: opts.cfg,
-    slug,
-    type: opts.type,
-    recoveryVerb: "tag",
-  });
-
-  const result = applyTagMutation(only.record.tags, add, rm);
-  let indexNote = "";
-  if (result.added.length > 0 || result.removed.length > 0) {
-    const hash = schemaHashFor(only.type, opts.cfg);
-    const now = nowIso();
-    const fields = updateFieldsFrom(only.record, only.type, {
-      tags: result.tags,
-      updated_at: now,
-    });
-    const plan = await buildResidentWritePlan({
+  // A conflict refusal wrote nothing. Each attempt reads the record again and
+  // applies the tag change to what the other writer left.
+  const { only, result, indexNote } = await withConflictRetry(async () => {
+    const only = await resolveBySlug({
       node,
       cfg: opts.cfg,
-      type: only.type,
-      previous: only.record,
-      next: recordFromPrimaryFields(fields),
-      schemaHash: hash,
-      primaryFields: fields,
-      now,
-      // The body does not change, including any stored frontmatter edges.
-      preserveStoredEdges: true,
-      ...(opts.verbose ? { verbose: opts.verbose } : {}),
+      slug,
+      type: opts.type,
+      recoveryVerb: "tag",
     });
-    const receipt = await commitResidentWritePlan({ node, plan, type: only.type, slug });
-    indexNote = formatIndexNotes(receipt.indexNotes);
-  }
+
+    const result = applyTagMutation(only.record.tags, add, rm);
+    let indexNote = "";
+    if (result.added.length > 0 || result.removed.length > 0) {
+      const hash = schemaHashFor(only.type, opts.cfg);
+      const now = nowIso();
+      const fields = updateFieldsFrom(only.record, only.type, {
+        tags: result.tags,
+        updated_at: now,
+      });
+      const plan = await buildResidentWritePlan({
+        node,
+        cfg: opts.cfg,
+        type: only.type,
+        previous: only.record,
+        next: recordFromPrimaryFields(fields),
+        schemaHash: hash,
+        primaryFields: fields,
+        now,
+        // The body does not change, including any stored frontmatter edges.
+        preserveStoredEdges: true,
+        ...(opts.verbose ? { verbose: opts.verbose } : {}),
+      });
+      const receipt = await commitResidentWritePlan({ node, plan, type: only.type, slug });
+      indexNote = formatIndexNotes(receipt.indexNotes);
+    }
+    return { only, result, indexNote };
+  });
 
   const parts = [
     ...result.added.map((tag) => `+${tag}`),

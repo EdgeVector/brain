@@ -23,6 +23,7 @@ import {
   buildResidentWritePlan,
   commitResidentWritePlan,
   recordFromPrimaryFields,
+  withConflictRetry,
 } from "../resident-write-plan.ts";
 import { formatIndexNotes } from "../write-confirmation.ts";
 
@@ -67,109 +68,113 @@ export async function linkCmd(opts: LinkOptions): Promise<void> {
   const fromHash = schemaHashFor(fromType, opts.cfg);
   const toHash = schemaHashFor(toType, opts.cfg);
 
-  // A keyed point-read (`findBySlug`) is authoritative (found-or-not) without
-  // scanning, so a real record on a >100-row schema is still found and a typo'd
-  // <task-slug> errors in one query. Same point-read put.ts / new.ts use.
-  const source = await findBySlug(node, fromType, fromHash, fromSlug, opts.cfg, {
-    hydrate: false,
-  });
-  if (!source) {
-    if (fromType !== "task" || toType !== "design") {
-      throw new BrainError({
-        code: "not_found",
-        message: `No ${fromType}: ${fromSlug}`,
-        hint: `Create the ${fromType} first or check the slug with \`brain list --type ${fromType}\`.`,
-      });
-    }
-    // `link` is directional — <task-slug> first, <design-slug> second — and
-    // reversing the two is the most common first-use mistake (the slug the
-    // user named as the "task" is really a design). Detect that case and say
-    // so explicitly with the corrected command, instead of a bare "No task"
-    // that gives no clue the argument order is wrong. Best-effort single
-    // lookup: a flaky page miss just falls through to the generic hint.
-    const designHash = schemaHashFor("design", opts.cfg);
-    const taskHash = schemaHashFor("task", opts.cfg);
-    const asDesign = await findBySlug(node, "design", designHash, fromSlug, opts.cfg, {
+  // A conflict refusal wrote nothing. Each attempt reads both records again and
+  // plans from what the other writer left.
+  const receipt = await withConflictRetry(async () => {
+    // A keyed point-read (`findBySlug`) is authoritative (found-or-not) without
+    // scanning, so a real record on a >100-row schema is still found and a typo'd
+    // <task-slug> errors in one query. Same point-read put.ts / new.ts use.
+    const source = await findBySlug(node, fromType, fromHash, fromSlug, opts.cfg, {
       hydrate: false,
     });
-    let hint: string;
-    if (asDesign) {
-      // Only print the swap suggestion when the 2nd arg actually names a
-      // task. Otherwise the "corrected" command echoes the failure: the
-      // same-slug case (`link d1 d1`) suggests the IDENTICAL failing
-      // command, and the two-designs case (`link dA dB`) suggests
-      // `link dB dA` which still has no task in the task position and
-      // re-fails with `No task: dB`. Skip the lookup when both slugs
-      // match — we already know taskSlug isn't a task (it failed the
-      // `findBySlug` above). Best-effort: a flaky page miss falls
-      // through to the no-concrete-command variant.
-      const asTask =
-        toSlug === fromSlug
-          ? null
-          : await findBySlug(node, "task", taskHash, toSlug, opts.cfg, { hydrate: false });
-      hint = asTask
-        ? `'${fromSlug}' is a design, not a task. \`link\` takes the task first — try \`brain link ${toSlug} ${fromSlug}\` (usage: \`brain link <task-slug> <design-slug>\`).`
-        : `'${fromSlug}' is a design, not a task — \`link\` takes a TASK first. Name a real task (\`brain list --type task\`), then the design (usage: \`brain link <task-slug> <design-slug>\`).`;
-    } else {
-      hint = `Create the task first (\`brain task new ${fromSlug}\`) or check the slug with \`brain list --type task\` (usage: \`brain link <task-slug> <design-slug>\`).`;
-    }
-    throw new BrainError({
-      code: "not_found",
-      message: `No task: ${fromSlug}`,
-      hint,
-    });
-  }
-
-  const target = await findBySlug(node, toType, toHash, toSlug, opts.cfg, {
-    hydrate: false,
-  });
-  if (!target) {
-    // Wrong-type detection: if `designSlug` names a record of another type
-    // (concept/reference/project/...), telling the user to "create the
-    // design first" is actively misleading — `brain get <slug>` returns
-    // the row. Sweep the non-design types and, on a hit, say WHICH type
-    // the slug is so the user can pick a real design instead. Best-effort:
-    // each lookup swallows its own flake / missing-hash error and falls
-    // through to the existing generic message, matching the defensive
-    // style of the task-side `findBySlug(design)` fallback above.
-    const wrongType = await findOtherTypeForSlug(node, opts.cfg, toSlug, toType);
-    const code = toType === "design" ? "dangling_design_slug" : "dangling_link_target";
-    if (wrongType !== null) {
+    if (!source) {
+      if (fromType !== "task" || toType !== "design") {
+        throw new BrainError({
+          code: "not_found",
+          message: `No ${fromType}: ${fromSlug}`,
+          hint: `Create the ${fromType} first or check the slug with \`brain list --type ${fromType}\`.`,
+        });
+      }
+      // `link` is directional — <task-slug> first, <design-slug> second — and
+      // reversing the two is the most common first-use mistake (the slug the
+      // user named as the "task" is really a design). Detect that case and say
+      // so explicitly with the corrected command, instead of a bare "No task"
+      // that gives no clue the argument order is wrong. Best-effort single
+      // lookup: a flaky page miss just falls through to the generic hint.
+      const designHash = schemaHashFor("design", opts.cfg);
+      const taskHash = schemaHashFor("task", opts.cfg);
+      const asDesign = await findBySlug(node, "design", designHash, fromSlug, opts.cfg, {
+        hydrate: false,
+      });
+      let hint: string;
+      if (asDesign) {
+        // Only print the swap suggestion when the 2nd arg actually names a
+        // task. Otherwise the "corrected" command echoes the failure: the
+        // same-slug case (`link d1 d1`) suggests the IDENTICAL failing
+        // command, and the two-designs case (`link dA dB`) suggests
+        // `link dB dA` which still has no task in the task position and
+        // re-fails with `No task: dB`. Skip the lookup when both slugs
+        // match — we already know taskSlug isn't a task (it failed the
+        // `findBySlug` above). Best-effort: a flaky page miss falls
+        // through to the no-concrete-command variant.
+        const asTask =
+          toSlug === fromSlug
+            ? null
+            : await findBySlug(node, "task", taskHash, toSlug, opts.cfg, { hydrate: false });
+        hint = asTask
+          ? `'${fromSlug}' is a design, not a task. \`link\` takes the task first — try \`brain link ${toSlug} ${fromSlug}\` (usage: \`brain link <task-slug> <design-slug>\`).`
+          : `'${fromSlug}' is a design, not a task — \`link\` takes a TASK first. Name a real task (\`brain list --type task\`), then the design (usage: \`brain link <task-slug> <design-slug>\`).`;
+      } else {
+        hint = `Create the task first (\`brain task new ${fromSlug}\`) or check the slug with \`brain list --type task\` (usage: \`brain link <task-slug> <design-slug>\`).`;
+      }
       throw new BrainError({
-        code,
-        message: `'${toSlug}' is a ${wrongType}, not a ${toType}.`,
-        hint: `Pick a ${toType} (\`brain list --type ${toType}\`), or create one with \`brain ${toType} new <slug>\`.`,
+        code: "not_found",
+        message: `No task: ${fromSlug}`,
+        hint,
       });
     }
-    throw new BrainError({
-      code,
-      message: `No ${toType}: ${toSlug}`,
-      hint: `Create the ${toType} first (\`brain ${toType} new ...\`).`,
+
+    const target = await findBySlug(node, toType, toHash, toSlug, opts.cfg, {
+      hydrate: false,
     });
-  }
+    if (!target) {
+      // Wrong-type detection: if `designSlug` names a record of another type
+      // (concept/reference/project/...), telling the user to "create the
+      // design first" is actively misleading — `brain get <slug>` returns
+      // the row. Sweep the non-design types and, on a hit, say WHICH type
+      // the slug is so the user can pick a real design instead. Best-effort:
+      // each lookup swallows its own flake / missing-hash error and falls
+      // through to the existing generic message, matching the defensive
+      // style of the task-side `findBySlug(design)` fallback above.
+      const wrongType = await findOtherTypeForSlug(node, opts.cfg, toSlug, toType);
+      const code = toType === "design" ? "dangling_design_slug" : "dangling_link_target";
+      if (wrongType !== null) {
+        throw new BrainError({
+          code,
+          message: `'${toSlug}' is a ${wrongType}, not a ${toType}.`,
+          hint: `Pick a ${toType} (\`brain list --type ${toType}\`), or create one with \`brain ${toType} new <slug>\`.`,
+        });
+      }
+      throw new BrainError({
+        code,
+        message: `No ${toType}: ${toSlug}`,
+        hint: `Create the ${toType} first (\`brain ${toType} new ...\`).`,
+      });
+    }
 
-  const now = nowIso();
-  // A task reparent can remove an explicit edge that also occurs in its tail.
-  // Read that body before the plan decides which old relationships disappear.
-  const linkSource = fromType === "task" && toType === "design" && source.design_slug !== toSlug
-    ? await hydrateRecord(node, opts.cfg, fromType, source, { fields: ["body"] })
-    : source;
-  const fields = fieldsForLinkUpdate(linkSource, fromType, toType, toSlug, now);
+    const now = nowIso();
+    // A task reparent can remove an explicit edge that also occurs in its tail.
+    // Read that body before the plan decides which old relationships disappear.
+    const linkSource = fromType === "task" && toType === "design" && source.design_slug !== toSlug
+      ? await hydrateRecord(node, opts.cfg, fromType, source, { fields: ["body"] })
+      : source;
+    const fields = fieldsForLinkUpdate(linkSource, fromType, toType, toSlug, now);
 
-  const plan = await buildResidentWritePlan({
-    node,
-    cfg: opts.cfg,
-    type: fromType,
-    schemaHash: fromHash,
-    previous: linkSource,
-    next: recordFromPrimaryFields(fields),
-    primaryFields: fields,
-    now,
-    // Keep frontmatter and any unchanged tail that this operation did not fetch.
-    preserveStoredEdges: true,
-    ...(opts.verbose ? { verbose: opts.verbose } : {}),
+    const plan = await buildResidentWritePlan({
+      node,
+      cfg: opts.cfg,
+      type: fromType,
+      schemaHash: fromHash,
+      previous: linkSource,
+      next: recordFromPrimaryFields(fields),
+      primaryFields: fields,
+      now,
+      // Keep frontmatter and any unchanged tail that this operation did not fetch.
+      preserveStoredEdges: true,
+      ...(opts.verbose ? { verbose: opts.verbose } : {}),
+    });
+    return commitResidentWritePlan({ node, plan, type: fromType, slug: fromSlug });
   });
-  const receipt = await commitResidentWritePlan({ node, plan, type: fromType, slug: fromSlug });
   const notes = receipt.indexNotes;
   const indexNote = formatIndexNotes(notes);
   const indexApplied = !notes.includes(INDEX_PARTIAL);
