@@ -406,9 +406,8 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
     ok: true,
     tag: "WARN",
     detail:
-      "you're on this daemon; record set is local — multi-machine reads " +
-      "require brain to drive fold_db's sync transport (deployed but not " +
-      "yet wired up from brain; tracked as G16)",
+      "brain reads and writes the configured local LastDB node; this check " +
+      "does not verify that another machine holds the same records",
   });
 
   // --write probe — real put → get → soft-delete round-trip under a

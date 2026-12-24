@@ -1,6 +1,6 @@
 {
   "app_id": "brain",
-  "version": "6.0.0",
+  "version": "6.0.1",
   "app_api_version": 6,
   "skills": {
     "brain-find-knowledge": {

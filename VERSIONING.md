@@ -151,3 +151,10 @@ Brain 6 requires LastDB app API 6 and LastSeek `^0.8.0`. The SDK is 7.8.0.
 The manifest now groups each field declaration with its type and key marks.
 Keep the existing schema identities, keys, field aliases and stored config.
 Nodes on app API 5 continue to resolve Brain 5 with LastSeek 0.7.x.
+
+6.0.1 retries `new`, `status`, `tag` and `link` when a concurrent writer causes
+a write conflict, reports a failed LastSeek search on stderr, and removes the
+unused Search app fallbacks behind `find` and the doctor search probe, including
+the `LASTDB_SEARCH_*` overrides. It also corrects the agent instructions, the
+find-knowledge skill and a doctor disclosure line. Records, schemas, keys,
+dependencies and CLI/MCP shapes are unchanged.
