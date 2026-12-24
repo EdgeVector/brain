@@ -51,8 +51,8 @@ async function searchThroughPlane(query: string): Promise<NativeIndexHit[]> {
  * to skip the whole report.
  *
  * So the probe now follows the plane instead of the retired endpoint: it asks
- * the plane brain actually queries (`querySearchPlane` — LastSeek first, then
- * the Search app). The node's 503 stops being a verdict and becomes what it
+ * the plane brain actually queries (`querySearchPlane`, which runs
+ * LastSeek). The node's 503 stops being a verdict and becomes what it
  * is: confirmation that the native index is retired, which says nothing either
  * way about whether a plane is installed.
  */

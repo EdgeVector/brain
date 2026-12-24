@@ -286,7 +286,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
     checks.push(skippedByPrereqs("schemas-loaded", "config is invalid"));
   }
 
-  // Embedding-runtime probe — issue one trivial Search app query so the node
+  // Embedding-runtime probe — issue one trivial search plane query so the node
   // is forced to load its ONNX model. Surfaces the
   // `embedding_model_unavailable` failure as a structured FAIL, so
   // `brain doctor` is the one source of truth for "is search end-to-end usable?"

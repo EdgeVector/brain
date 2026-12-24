@@ -3,8 +3,8 @@
 // Unlike `search` (one query) or `ask` (one query, optionally LLM-expanded
 // into a few alternate phrasings), `find` takes N caller-supplied probes —
 // each MAY be huge (a paragraph, a whole record body, an error dump) — and
-// treats every probe as an independent semantic query against the Search
-// app's vector plane. The caller does the framing; brain never distills a
+// treats every probe as an independent semantic query against the
+// LastSeek vector plane. The caller does the framing; brain never distills a
 // probe to keywords and never embeds anything itself
 // (design-brain-no-enumeration-match-array-retrieval).
 //
