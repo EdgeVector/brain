@@ -21,7 +21,14 @@
   "metadata": {
     "display_name": "Brain",
     "description": "Long-lived knowledge over LastDB: decisions, designs, references, and rationale.",
-    "homepage_url": "https://github.com/EdgeVector/brain"
+    "homepage_url": "https://github.com/EdgeVector/brain",
+    "category": "productivity",
+    "tags": [
+      "agents",
+      "decisions",
+      "knowledge",
+      "notes"
+    ]
   },
   "run": {
     "runtime": "bun",
