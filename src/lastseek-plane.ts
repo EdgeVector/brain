@@ -404,6 +404,19 @@ function indexNotReadyNotice(state: string): string {
   return "lastseek: the index is still building. This command uses the keyword-head sample.";
 }
 
+/** Longest LastSeek stderr text that a failure notice repeats. */
+const FAILURE_DETAIL_CHARS = 500;
+
+function failureNotice(spawned: LastSeekSpawn): string {
+  const cause = spawned.error?.message ?? `exit ${spawned.status}`;
+  const detail = spawned.stderr || spawned.stdout.trim();
+  const shown = detail.length > FAILURE_DETAIL_CHARS ? `${detail.slice(0, FAILURE_DETAIL_CHARS)}…` : detail;
+  return (
+    `lastseek: unavailable (${cause}${shown ? `: ${shown}` : ""}). ` +
+    "This command does not have a LastSeek ranked result."
+  );
+}
+
 function overBudget(): boolean {
   const budgetMs = envMs("LASTSEEK_BUDGET_MS", DEFAULT_BUDGET_MS);
   const spentMs = lastSeekMsSoFar();
@@ -566,9 +579,7 @@ export async function queryLastSeek(opts: LastSeekQueryOpts): Promise<LastSeekHi
         return null;
       }
     }
-    verbose(
-      `lastseek: unavailable (${spawned.error?.message ?? `exit ${spawned.status}`}${spawned.stderr ? `: ${spawned.stderr}` : ""})`,
-    );
+    notice(failureNotice(spawned));
     return null;
   }
 
