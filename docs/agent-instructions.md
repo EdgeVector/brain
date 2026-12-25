@@ -86,8 +86,8 @@ and context that survives across sessions. Use it as a loop, not a filing cabine
 The fenced block above is rendered from `buildAgentInstructionsBlock()` in
 [`src/schemas.ts`](../src/schemas.ts) — the *same* builder that `brain mcp
 instructions` prints. The **Use it for** strings come from the
-single `RECORD_PURPOSES` map in that file (the same source the README's *Record
-types* table and the bare `brain` help print).
+single `RECORD_PURPOSES` map in that file (the same source the bare `brain` help
+prints).
 
 > Prefer the one-step on-ramp: `brain mcp instructions >> CLAUDE.md` (or
 > `| pbcopy`) appends just this block, no surrounding prose — no need to open
