@@ -6,10 +6,10 @@ the `brain_*` tools — but installed tools sit idle unless the agent is told
 below into your agent's instructions (`CLAUDE.md`, system prompt, or equivalent)
 so the brain is actually used, not just connected.
 
-The block is self-contained — it relies only on the ten MCP tools brain
-registers (`brain_search`, `brain_ask`, `brain_get`, `brain_list`,
-`brain_backlinks`, `brain_put`, `brain_status`, `brain_append`,
-`brain_delete`, `brain_link`).
+The block is self-contained and relies only on MCP tools that brain registers.
+Brain registers twelve: `brain_search`, `brain_ask`, `brain_find`, `brain_get`,
+`brain_list`, `brain_backlinks`, `brain_put`, `brain_status`, `brain_append`,
+`brain_tag`, `brain_delete` and `brain_link`.
 See the [`## MCP`](../README.md#mcp)
 section of the README for registration, the per-tool reference, and
 `brain doctor --mcp` troubleshooting.
@@ -85,8 +85,7 @@ and context that survives across sessions. Use it as a loop, not a filing cabine
 
 The fenced block above is rendered from `buildAgentInstructionsBlock()` in
 [`src/schemas.ts`](../src/schemas.ts) — the *same* builder that `brain mcp
-instructions` prints — and a test asserts the two are byte-for-byte identical, so
-the doc and the command can't drift. The **Use it for** strings come from the
+instructions` prints. The **Use it for** strings come from the
 single `RECORD_PURPOSES` map in that file (the same source the README's *Record
 types* table and the bare `brain` help print).
 

@@ -634,7 +634,7 @@ The LLM key (only needed for --expand) is read from \$ANTHROPIC_API_KEY
 Retrieval by an explicit array of match probes. Each \`--match\` is an
 independent semantic probe run against the vector plane — pass a whole
 paragraph, error dump, or record body; brain does NOT distill it to keywords
-or embed anything itself (embedding stays the Search app's job). Repeat
+or embed anything itself (embedding stays LastSeek's job). Repeat
 \`--match\` for N probes; each probe's ranked list is fused via Reciprocal
 Rank Fusion, rankers labeled \`match[0]\`, \`match[1]\`, ... so \`--explain\`
 output stays readable.

@@ -18,6 +18,7 @@ import {
   buildResidentWritePlan,
   commitResidentWritePlan,
   recordFromPrimaryFields,
+  withConflictRetry,
 } from "../resident-write-plan.ts";
 import {
   formatIndexNotes,
@@ -85,15 +86,17 @@ export async function statusCmd(opts: StatusOptions): Promise<void> {
   // consent. Only the update path below (node.updateRecord) acquires.
   const { node } = newWriteClientFromCfg(opts.cfg, opts.verbose);
 
-  const only = await resolveBySlug({
-    node,
-    cfg: opts.cfg,
-    slug,
-    type: opts.type,
-    recoveryVerb: "status",
-  });
+  const readRecord = () =>
+    resolveBySlug({
+      node,
+      cfg: opts.cfg,
+      slug,
+      type: opts.type,
+      recoveryVerb: "status",
+    });
 
   if (opts.newStatus === undefined) {
+    const only = await readRecord();
     // Show mode. `--json` emits a single object whose field names mirror
     // `get --json` ({slug, type, status}); otherwise the historical bare
     // status word, so existing human/script callers are unaffected. Either
@@ -119,37 +122,44 @@ export async function statusCmd(opts: StatusOptions): Promise<void> {
     return;
   }
 
-  ensureStatus(only.type, opts.newStatus);
+  const newStatus = opts.newStatus;
+  // A conflict refusal wrote nothing. Each attempt reads the record again and
+  // plans from what the other writer left.
+  const { only, fromStatus, receipt } = await withConflictRetry(async () => {
+    const only = await readRecord();
+    ensureStatus(only.type, newStatus);
 
-  const hash = schemaHashFor(only.type, opts.cfg);
-  const now = nowIso();
-  const fromStatus = only.record.status;
-  const fields = updateFieldsFrom(only.record, only.type, {
-    status: opts.newStatus,
-    updated_at: now,
-  });
-  const nextRecord = recordFromPrimaryFields(fields);
-  const plan = await buildResidentWritePlan({
-    node,
-    cfg: opts.cfg,
-    type: only.type,
-    previous: only.record,
-    next: nextRecord,
-    schemaHash: hash,
-    primaryFields: fields,
-    now,
-  });
-  // Read the receipt rather than discarding it. This verb is what a run
-  // reaches for when `papercut close`'s reference twin could not be written,
-  // and a status write through it was already measured printing a transition
-  // that did not persist. The node's durability claim is the only signal
-  // available before the flush: a re-read is served from the state the write
-  // landed in and cannot tell a queued write from a durable one.
-  const receipt = await commitResidentWritePlan({
-    node,
-    plan,
-    type: only.type,
-    slug,
+    const hash = schemaHashFor(only.type, opts.cfg);
+    const now = nowIso();
+    const fromStatus = only.record.status;
+    const fields = updateFieldsFrom(only.record, only.type, {
+      status: newStatus,
+      updated_at: now,
+    });
+    const nextRecord = recordFromPrimaryFields(fields);
+    const plan = await buildResidentWritePlan({
+      node,
+      cfg: opts.cfg,
+      type: only.type,
+      previous: only.record,
+      next: nextRecord,
+      schemaHash: hash,
+      primaryFields: fields,
+      now,
+    });
+    // Read the receipt rather than discarding it. This verb is what a run
+    // reaches for when `papercut close`'s reference twin could not be written,
+    // and a status write through it was already measured printing a transition
+    // that did not persist. The node's durability claim is the only signal
+    // available before the flush: a re-read is served from the state the write
+    // landed in and cannot tell a queued write from a durable one.
+    const receipt = await commitResidentWritePlan({
+      node,
+      plan,
+      type: only.type,
+      slug,
+    });
+    return { only, fromStatus, receipt };
   });
   const durability = writeDurabilityOf(receipt);
   print(

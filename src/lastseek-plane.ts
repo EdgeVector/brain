@@ -1,20 +1,16 @@
 /**
- * LastSeek plane client — the Rust successor to the TypeScript Search app.
+ * LastSeek plane client.
  *
- * LastSeek is an app that sits ON TOP of LastDB, same posture as Search, with
- * its own local regenerable index (installed via the LastDB App Registry as
- * `lastseek`). It is preferred over Search when its binary and index are
- * present, and absent/unbuilt it returns null so `search-plane.ts` falls
- * through to the incumbent unchanged. That is the whole rollout strategy: no
- * flag day, no cutover moment.
+ * LastSeek is an app that sits ON TOP of LastDB with its own local
+ * regenerable index (installed via the LastDB App Registry as `lastseek`).
+ * Brain declares it as a dependency. When its binary or index is absent, this
+ * returns null.
  *
  * # Why a subprocess and not a warm server
  *
  * A cold `lastseek search` — fork, load bge-small-en-v1.5, mmap the index,
- * embed, score, print — is **~100 ms**, measured. The reason the incumbent
- * needed a resident process was Node + transformers.js startup, which `ort`
- * does not have. A daemon here would add a lifecycle to supervise and buy
- * nothing.
+ * embed, score, print — is **~100 ms**, measured. A daemon here would add a
+ * lifecycle to supervise and buy nothing.
  *
  * # Why the spawn is bounded, and bounded THIS low
  *
@@ -32,9 +28,8 @@
  *
  * So: a per-spawn deadline of 10 s (100x the measured cost) and a cumulative
  * budget of 20 s across the whole CLI invocation, both overridable. Blowing
- * either is not an error — this tier is already designed to return null and
- * fall through to the incumbent, which is the papercut's own suggested fix:
- * degrade to the cheaper ranker and SAY SO. The saying-so is the part that
+ * either is not an error — this client returns null and the caller
+ * degrades to the cheaper ranker and SAYS SO. The saying-so is the part that
  * was missing; a silent degrade would be a worse bug than the stall.
  *
  * # Why an unknown schema is thrown, not swallowed
@@ -43,9 +38,7 @@
  * rather than an empty hit list — the predecessor returned `Ok([])` for both
  * "you named a schema that does not exist" and "that schema holds no rows",
  * live, on this app's own corpus. If this client caught that error and returned
- * null, `search-plane.ts` would fall through to the incumbent, which answers
- * the same query with `[]`, and the confident-empty answer would be right back
- * — reintroduced at the integration layer by the code meant to remove it. So a
+ * null, the caller would treat a wrong scope as an unavailable index. So a
  * resolution failure propagates and anything else (no binary, index not ready)
  * returns null.
  *
@@ -404,6 +397,19 @@ function indexNotReadyNotice(state: string): string {
   return "lastseek: the index is still building. This command uses the keyword-head sample.";
 }
 
+/** Longest LastSeek stderr text that a failure notice repeats. */
+const FAILURE_DETAIL_CHARS = 500;
+
+function failureNotice(spawned: LastSeekSpawn): string {
+  const cause = spawned.error?.message ?? `exit ${spawned.status}`;
+  const detail = spawned.stderr || spawned.stdout.trim();
+  const shown = detail.length > FAILURE_DETAIL_CHARS ? `${detail.slice(0, FAILURE_DETAIL_CHARS)}…` : detail;
+  return (
+    `lastseek: unavailable (${cause}${shown ? `: ${shown}` : ""}). ` +
+    "This command does not have a LastSeek ranked result."
+  );
+}
+
 function overBudget(): boolean {
   const budgetMs = envMs("LASTSEEK_BUDGET_MS", DEFAULT_BUDGET_MS);
   const spentMs = lastSeekMsSoFar();
@@ -566,9 +572,7 @@ export async function queryLastSeek(opts: LastSeekQueryOpts): Promise<LastSeekHi
         return null;
       }
     }
-    verbose(
-      `lastseek: unavailable (${spawned.error?.message ?? `exit ${spawned.status}`}${spawned.stderr ? `: ${spawned.stderr}` : ""})`,
-    );
+    notice(failureNotice(spawned));
     return null;
   }
 

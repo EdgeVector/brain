@@ -286,7 +286,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
     checks.push(skippedByPrereqs("schemas-loaded", "config is invalid"));
   }
 
-  // Embedding-runtime probe — issue one trivial Search app query so the node
+  // Embedding-runtime probe — issue one trivial search plane query so the node
   // is forced to load its ONNX model. Surfaces the
   // `embedding_model_unavailable` failure as a structured FAIL, so
   // `brain doctor` is the one source of truth for "is search end-to-end usable?"
@@ -406,9 +406,8 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
     ok: true,
     tag: "WARN",
     detail:
-      "you're on this daemon; record set is local — multi-machine reads " +
-      "require brain to drive fold_db's sync transport (deployed but not " +
-      "yet wired up from brain; tracked as G16)",
+      "brain reads and writes the configured local LastDB node; this check " +
+      "does not verify that another machine holds the same records",
   });
 
   // --write probe — real put → get → soft-delete round-trip under a
