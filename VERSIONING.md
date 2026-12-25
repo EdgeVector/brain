@@ -152,7 +152,14 @@ The manifest now groups each field declaration with its type and key marks.
 Keep the existing schema identities, keys, field aliases and stored config.
 Nodes on app API 5 continue to resolve Brain 5 with LastSeek 0.7.x.
 
-6.0.1 retries `new`, `status`, `tag` and `link` when a concurrent writer causes
+6.0.1 no longer needs a saved configuration under the LastDB launcher. With no
+`config.json` in the launcher's `LASTDB_APP_DATA` folder, Brain uses the local
+configuration that `brain init` writes, so a database bound after installation
+works at once. A saved file still wins, and a direct launch or a `BRAIN_CONFIG`
+path still reports a missing file. Records, schemas, keys and CLI/MCP shapes are
+unchanged.
+
+6.0.2 retries `new`, `status`, `tag` and `link` when a concurrent writer causes
 a write conflict, reports a failed LastSeek search on stderr, and removes the
 unused Search app fallbacks behind `find` and the doctor search probe, including
 the `LASTDB_SEARCH_*` overrides. It also corrects the agent instructions, the

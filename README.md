@@ -38,6 +38,10 @@ capability approval flow.
 direct launch. The current format is `configVersion: 4` and
 `storageModel: multi-key-v1`. It records schema addresses, canonical identities
 and field aliases. An app version change does not rewrite that configuration.
+A Brain that the LastDB launcher starts needs no saved file: with none, it uses
+the same local configuration that `brain init` writes. A database bound later,
+for example through Org, therefore works without a separate `brain init`. A
+direct launch and a `BRAIN_CONFIG` path still need the file.
 
 ```sh
 brain concept new keyed-reads --title "Keyed reads" --body "Read records by a known key."

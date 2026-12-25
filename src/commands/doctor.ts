@@ -18,7 +18,7 @@ import {
   type NodeClient,
   type Verbose,
 } from "../client.ts";
-import { tryReadConfig } from "../config.ts";
+import { configWithoutFile, defaultConfigPath, tryReadConfig } from "../config.ts";
 import { discoveredSocketPathOrUndefined } from "../node-transport.ts";
 import { resolvePrintSink } from "../format.ts";
 import {
@@ -167,7 +167,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<number> {
   let schemasLoadedOk = false;
 
   // 1. config
-  const cfg = tryReadConfig(opts.configPath);
+  const cfg = tryReadConfig(opts.configPath) ?? configWithoutFile(opts.configPath ?? defaultConfigPath());
   if (!cfg) {
     checks.push({
       name: "config",
