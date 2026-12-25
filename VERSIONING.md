@@ -151,3 +151,10 @@ Brain 6 requires LastDB app API 6 and LastSeek `^0.8.0`. The SDK is 7.8.0.
 The manifest now groups each field declaration with its type and key marks.
 Keep the existing schema identities, keys, field aliases and stored config.
 Nodes on app API 5 continue to resolve Brain 5 with LastSeek 0.7.x.
+
+6.0.1 no longer needs a saved configuration under the LastDB launcher. With no
+`config.json` in the launcher's `LASTDB_APP_DATA` folder, Brain uses the local
+configuration that `brain init` writes, so a database bound after installation
+works at once. A saved file still wins, and a direct launch or a `BRAIN_CONFIG`
+path still reports a missing file. Records, schemas, keys and CLI/MCP shapes are
+unchanged.

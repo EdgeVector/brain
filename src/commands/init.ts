@@ -16,6 +16,7 @@ import { UNIQUE_SCHEMAS } from "../schemas.ts";
 import {
   CONFIG_VERSION,
   ConfigInvalidError,
+  DEFAULT_NODE_URL,
   defaultConfigPath,
   tryReadConfig,
   writeConfig,
@@ -48,9 +49,6 @@ export type InitOptions = {
   >;
 };
 
-// Local Mini is Unix-socket only. DEFAULT_NODE_URL is a loopback marker
-// (hostname only). It is not a TCP endpoint.
-export const DEFAULT_NODE_URL = "http://127.0.0.1";
 
 
 

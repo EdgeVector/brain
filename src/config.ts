@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { BrainError } from "./client.ts";
+import { syncOwnedModel } from "./owned-schema-init.ts";
 // The guarded home resolver + its error live in client.ts (the lowest layer,
 // alongside BrainError) so client.ts's `resolveNodeHome` can share the SAME
 // guard with no import cycle. Re-exported here so the rest of the codebase
@@ -17,6 +18,10 @@ export { brainHomeBase, validateHomeBase, HomeUnresolvedError } from "./client.t
 import { brainHomeBase } from "./client.ts";
 
 export const CONFIG_VERSION = 4;
+
+// Local Mini is Unix-socket only. DEFAULT_NODE_URL is a loopback marker
+// (hostname only). It is not a TCP endpoint.
+export const DEFAULT_NODE_URL = "http://127.0.0.1";
 
 export type Config = {
   storageModel: "multi-key-v1";
@@ -82,8 +87,32 @@ export class ConfigInvalidError extends BrainError {
   }
 }
 
+/**
+ * The config for a path that holds no file, or null when a saved file is required.
+ *
+ * The LastDB launcher has already chosen the node, the database and the data
+ * folder, and the config of a local node holds no other choice: every owned
+ * schema is pinned to its exact name. So a launched Brain needs no saved file,
+ * and a database it is bound to later works without a separate `brain init`.
+ * A direct launch and a `BRAIN_CONFIG` path still need the file, because the
+ * node is the user's choice there.
+ */
+export function configWithoutFile(path: string): Config | null {
+  const appData = process.env.LASTDB_APP_DATA;
+  const override = process.env.BRAIN_CONFIG;
+  if (!appData || (override && override.length > 0)) return null;
+  if (path !== join(appData, "config.json")) return null;
+  return syncOwnedModel({
+    configVersion: CONFIG_VERSION, nodeUrl: DEFAULT_NODE_URL, userHash: "local", schemaHashes: {},
+  }, null);
+}
+
 export function readConfig(path: string = defaultConfigPath()): Config {
-  if (!existsSync(path)) throw new ConfigMissingError(path);
+  if (!existsSync(path)) {
+    const config = configWithoutFile(path);
+    if (config) return config;
+    throw new ConfigMissingError(path);
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(path, "utf8"));
