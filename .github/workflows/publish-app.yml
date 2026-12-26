@@ -12,6 +12,11 @@ on:
         required: false
         type: boolean
         default: true
+      promote_stable:
+        description: "After operator review, qualify the accepted next source on released Homebrew stable and promote it"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,10 +36,10 @@ jobs:
     with:
       checkout-ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       skip-if-unchanged: ${{ github.event_name != 'workflow_dispatch' || inputs.skip_if_unchanged }}
-      require-main-tip: ${{ github.event_name == 'workflow_run' }}
+      require-main-tip: ${{ github.event_name == 'workflow_run' || inputs.promote_stable }}
       require-check-name: ci-required
       publish-next: true
-      promote-stable: false
+      promote-stable: ${{ github.event_name == 'workflow_dispatch' && inputs.promote_stable }}
     secrets:
       publish-key: ${{ secrets.LASTDB_PUBLISH_KEY }}
       source-app-id: ${{ secrets.EDGEVECTOR_APP_ID }}
