@@ -47,6 +47,7 @@ export type SearchOptions = {
   agent?: boolean;
   onResult?: (payload: SearchHitJson[]) => void;
   onSkippedTypes?: (skipped: readonly RecordType[]) => void;
+  onMissingBody?: (slug: string) => void;
 };
 
 export type SearchHitJson = {
@@ -345,7 +346,10 @@ export async function searchCmd(opts: SearchOptions): Promise<void> {
     minScore: opts.minScore,
     caller: "brain/search",
     verbose: opts.verbose,
-    onMissingBody: (slug) => printErr(`Exact search is incomplete: ${slug} has missing long text.`),
+    onMissingBody: (slug) => {
+      opts.onMissingBody?.(slug);
+      printErr(`Exact search is incomplete: ${slug} has missing long text.`);
+    },
   });
   if (ranked.sample) printErr("sample");
   const trimmed = ranked.hits;

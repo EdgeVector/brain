@@ -810,10 +810,14 @@ export function createBrainMcpServer(opts: CreateServerOptions): McpServer {
             "False when no strong match was found; treat `matches` as not-found/closest candidates rather than trusted answers.",
           ),
         skipped_types: skippedTypesSchema,
+        incomplete: z.boolean().describe(
+          "True when an exact search could not inspect a candidate's missing long text; matches may be incomplete.",
+        ),
       },
     },
     (args) => {
       const skippedTypes: RecordType[] = [];
+      let incomplete = false;
       return runTool<SearchHitJson[]>({
         mode: "read",
         getCfg,
@@ -833,6 +837,7 @@ export function createBrainMcpServer(opts: CreateServerOptions): McpServer {
             types: args.type,
             onResult,
             onSkippedTypes: (skipped) => collectSkippedType(skippedTypes, skipped),
+            onMissingBody: () => { incomplete = true; },
             // Agent channel: render the empty/no-match recovery hint in
             // MCP-tool terms (`brain_put`/`brain_ask`), never CLI verbs or
             // the no-MCP-tool `brain reindex` / repo doc-path dead-end.
@@ -842,6 +847,7 @@ export function createBrainMcpServer(opts: CreateServerOptions): McpServer {
           matches,
           confident: confidenceFromMatches(matches),
           skipped_types: skippedTypes,
+          incomplete,
         }),
       });
     },
