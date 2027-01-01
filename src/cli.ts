@@ -564,7 +564,9 @@ human outputs no longer invite a misleading score comparison.
                 on stdout (parseable by \`jq\`); \`snippet\` is the same
                 matching body extract shown under each human row. Empty
                 result is \`[]\`. Weak-match advisory and empty-result hint
-                route to stderr. On failure, a \`{error, hint}\` JSON object
+                route to stderr. If exact search skips missing long text,
+                the array may be incomplete and the command exits nonzero.
+                On other failures, a \`{error, hint}\` JSON object
                 is emitted to stdout too, so \`--json\` stdout is always
                 parseable.`,
   ask: `brain ask <query> [-n N | --limit N] [--expand|--llm] [--explain] [--graph-boost] [--type T]... [--field PATH]... [--json]
@@ -3000,8 +3002,10 @@ async function runSearch(args: Argv, verbose: Verbose): Promise<number> {
   if (minScore !== undefined) sOpts.minScore = minScore;
   if (searchTypes) sOpts.types = searchTypes;
   if (values.json) sOpts.json = true;
+  let incomplete = false;
+  sOpts.onMissingBody = () => { incomplete = true; };
   await searchCmd(sOpts);
-  return 0;
+  return incomplete ? 1 : 0;
 }
 
 async function runAsk(args: Argv, verbose: Verbose): Promise<number> {

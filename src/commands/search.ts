@@ -1,6 +1,7 @@
 // `brain search <query>` — LastSeek rank, then a keyword-head sample on a miss.
 
 import {
+  BrainError,
   readPointGroups,
   recordTypeForHash,
   type NodeClient,
@@ -46,6 +47,7 @@ export type SearchOptions = {
   agent?: boolean;
   onResult?: (payload: SearchHitJson[]) => void;
   onSkippedTypes?: (skipped: readonly RecordType[]) => void;
+  onMissingBody?: (slug: string) => void;
 };
 
 export type SearchHitJson = {
@@ -108,6 +110,7 @@ async function readBodyHeads(
   hits: ReadonlyArray<{ type: RecordType; slug: string }>,
   verbose?: Verbose,
   exactQuery?: string,
+  onMissingBody?: (slug: string) => void,
 ): Promise<Map<string, BodyHead>> {
   const out = new Map<string, BodyHead>();
   if (!node.queryByKeys || hits.length === 0) return out;
@@ -152,7 +155,7 @@ async function readBodyHeads(
     }
   });
   if (tails.length > 0) {
-    const full = await hydrateRecords(node, cfg, tails.map((tail) => ({
+    const items = tails.map((tail) => ({
       type: tail.type,
       record: {
         slug: tail.slug,
@@ -164,9 +167,28 @@ async function readBodyHeads(
         updated_at: "",
       },
       opts: { fields: ["body"] },
-    })));
+    }));
+    let full: Array<Awaited<ReturnType<typeof hydrateRecords>>[number] | null>;
+    try {
+      full = await hydrateRecords(node, cfg, items);
+    } catch (error) {
+      if (!(error instanceof BrainError) || error.code !== "body_spill_chunk_missing") throw error;
+      // Isolate missing bodies only after the batched read has failed. Other
+      // read and integrity errors must still fail the search.
+      full = await Promise.all(items.map(async (item) => {
+        try {
+          return (await hydrateRecords(node, cfg, [item]))[0]!;
+        } catch (inner) {
+          if (!(inner instanceof BrainError) || inner.code !== "body_spill_chunk_missing") throw inner;
+          onMissingBody?.(item.record.slug);
+          return null;
+        }
+      }));
+    }
     tails.forEach((tail, index) => {
-      const head = { title: tail.title, body: full[index]!.body };
+      const record = full[index];
+      if (!record) return;
+      const head = { title: tail.title, body: record.body };
       if (exactQuery === undefined || matchesExact(head, exactQuery)) {
         out.set(`${tail.type}::${tail.slug}`, head);
       }
@@ -207,6 +229,7 @@ export async function retrieveRankedPage(opts: {
   minScore?: number;
   caller?: string;
   verbose?: Verbose;
+  onMissingBody?: (slug: string) => void;
   /** Called only on a LastSeek miss that uses keyword heads. */
   keywordText?: () => Promise<readonly string[]>;
 }): Promise<{ hits: RetrievedHit[]; sample: boolean }> {
@@ -262,7 +285,7 @@ export async function retrieveRankedPage(opts: {
       keywordPicked += 1;
     }
     const bodies = await readBodyHeads(
-      opts.node, opts.cfg, picked, opts.verbose, opts.exact ? opts.query : undefined,
+      opts.node, opts.cfg, picked, opts.verbose, opts.exact ? opts.query : undefined, opts.onMissingBody,
     );
     return { hits: keepLive(picked, bodies, SAMPLE_CONFIDENCE).slice(0, page), sample: true };
   }
@@ -312,6 +335,7 @@ export async function searchCmd(opts: SearchOptions): Promise<void> {
       printErr(missingSchemaHashReadNote(skipped, "searching the rest"));
     },
   );
+  let incomplete = false;
   const ranked = await retrieveRankedPage({
     node,
     cfg: opts.cfg,
@@ -323,6 +347,11 @@ export async function searchCmd(opts: SearchOptions): Promise<void> {
     minScore: opts.minScore,
     caller: "brain/search",
     verbose: opts.verbose,
+    onMissingBody: (slug) => {
+      incomplete = true;
+      opts.onMissingBody?.(slug);
+      printErr(`Exact search is incomplete: ${slug} has missing long text.`);
+    },
   });
   if (ranked.sample) printErr("sample");
   const trimmed = ranked.hits;
@@ -333,7 +362,9 @@ export async function searchCmd(opts: SearchOptions): Promise<void> {
 
   if (trimmed.length === 0) {
     opts.onResult?.([]);
-    const hint = "hint:  nothing matched — try fewer or different terms";
+    const hint = incomplete
+      ? "hint:  no verified matches; search is incomplete"
+      : "hint:  nothing matched — try fewer or different terms";
     if (opts.json) {
       print("[]");
       printErr(hint);
