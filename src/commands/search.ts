@@ -335,6 +335,7 @@ export async function searchCmd(opts: SearchOptions): Promise<void> {
       printErr(missingSchemaHashReadNote(skipped, "searching the rest"));
     },
   );
+  let incomplete = false;
   const ranked = await retrieveRankedPage({
     node,
     cfg: opts.cfg,
@@ -347,6 +348,7 @@ export async function searchCmd(opts: SearchOptions): Promise<void> {
     caller: "brain/search",
     verbose: opts.verbose,
     onMissingBody: (slug) => {
+      incomplete = true;
       opts.onMissingBody?.(slug);
       printErr(`Exact search is incomplete: ${slug} has missing long text.`);
     },
@@ -360,9 +362,11 @@ export async function searchCmd(opts: SearchOptions): Promise<void> {
 
   if (trimmed.length === 0) {
     opts.onResult?.([]);
-    const hint = "hint:  nothing matched — try fewer or different terms";
+    const hint = incomplete
+      ? "hint:  no verified matches; search is incomplete"
+      : "hint:  nothing matched — try fewer or different terms";
     if (opts.json) {
-      print("[]");
+      print(incomplete ? JSON.stringify({ incomplete: true, hits: [] }) : "[]");
       printErr(hint);
       return;
     }
@@ -382,7 +386,7 @@ export async function searchCmd(opts: SearchOptions): Promise<void> {
   opts.onResult?.(payload);
 
   if (opts.json) {
-    print(JSON.stringify(payload));
+    print(JSON.stringify(incomplete ? { incomplete: true, hits: payload } : payload));
     if (showWeakNote) printErr(weakMatchNote);
     return;
   }

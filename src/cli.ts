@@ -564,7 +564,9 @@ human outputs no longer invite a misleading score comparison.
                 on stdout (parseable by \`jq\`); \`snippet\` is the same
                 matching body extract shown under each human row. Empty
                 result is \`[]\`. Weak-match advisory and empty-result hint
-                route to stderr. On failure, a \`{error, hint}\` JSON object
+                route to stderr. If exact search skips missing long text,
+                stdout is \`{incomplete: true, hits: [...]}\` instead of an
+                array; hits may be empty. On failure, a \`{error, hint}\` JSON object
                 is emitted to stdout too, so \`--json\` stdout is always
                 parseable.`,
   ask: `brain ask <query> [-n N | --limit N] [--expand|--llm] [--explain] [--graph-boost] [--type T]... [--field PATH]... [--json]
