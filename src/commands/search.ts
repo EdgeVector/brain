@@ -366,7 +366,7 @@ export async function searchCmd(opts: SearchOptions): Promise<void> {
       ? "hint:  no verified matches; search is incomplete"
       : "hint:  nothing matched — try fewer or different terms";
     if (opts.json) {
-      print(incomplete ? JSON.stringify({ incomplete: true, hits: [] }) : "[]");
+      print("[]");
       printErr(hint);
       return;
     }
@@ -386,7 +386,7 @@ export async function searchCmd(opts: SearchOptions): Promise<void> {
   opts.onResult?.(payload);
 
   if (opts.json) {
-    print(JSON.stringify(incomplete ? { incomplete: true, hits: payload } : payload));
+    print(JSON.stringify(payload));
     if (showWeakNote) printErr(weakMatchNote);
     return;
   }
