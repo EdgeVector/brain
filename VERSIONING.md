@@ -165,3 +165,8 @@ unused Search app fallbacks behind `find` and the doctor search probe, including
 the `LASTDB_SEARCH_*` overrides. It also corrects the agent instructions, the
 find-knowledge skill and a doctor disclosure line. Records, schemas, keys,
 dependencies and CLI/MCP shapes are unchanged.
+
+6.0.4 prints `linked_from: (none)` on `brain get` when no reverse-link page
+exists for a slug—or `linked_from: (unindexed)` when the list-page schema is
+unconfigured—instead of `index record absent` and a `brain reindex` hint.
+Records, schemas, keys, dependencies and JSON/MCP shapes are unchanged.

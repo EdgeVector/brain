@@ -7,7 +7,6 @@
 
 import {
   displayCap,
-  pageBackfill,
   readStoredPage,
   type StoredCard,
   type StoredPage,
@@ -125,11 +124,7 @@ export async function getRecord(opts: GetOptions): Promise<void> {
   const linkPage = await readStoredPage(node, pageSchema, linkHash, HEAD_RANGE);
   const linkView = memberLines("linked_from: ", linkPage, {
     named: BACKLINK_PAGE,
-    absentLines: [
-      "linked_from: sample",
-      "index record absent",
-      pageBackfill(linkHash, "<type>"),
-    ],
+    absentLines: pageSchema.length > 0 ? ["linked_from: (none)"] : ["linked_from: (unindexed)"],
     render: (cards) =>
       cards
         .filter((card) => card.type.length > 0)
